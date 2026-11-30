@@ -14,6 +14,7 @@ class Environment(str, Enum):
 
 class Permissions(str, Enum):
     SEO_JOBS = 'api_service.seo_jobs.all:read'
+    RESALE = 'api_service.resale.all:write'
 
 class Settings(BaseSettings):
     #Application

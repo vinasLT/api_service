@@ -259,6 +259,9 @@ def test_sale_result_columns_survive_feed_upserts():
         "purchase_price",
         "sale_history_fetched_at",
         "sale_count",
+        "purchased_for_resale",
+        "resale_price",
+        "resale_description",
     ):
         assert column in upsert.EXCLUDED_COLUMNS
         assert column not in upsert.UPSERT_COLUMNS
@@ -274,6 +277,9 @@ def test_sale_result_columns_survive_feed_upserts():
             "purchase_price",
             "sale_history_fetched_at",
             "sale_count",
+            "purchased_for_resale",
+            "resale_price",
+            "resale_description",
         ):
             assert f'EXCLUDED."{column}"' not in sql
 

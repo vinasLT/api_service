@@ -71,6 +71,9 @@ class BasicLot(BaseModel):
     vehicle_score: Optional[str] = None
     # Present on catalog lots. Null stays off current-lot JSON; history lots keep it.
     sale_count: Optional[int] = None
+    purchased_for_resale: bool = False
+    resale_price: Optional[int] = None
+    resale_description: Optional[str] = None
     form_get_type: FormGetType = Field(default=FormGetType.HISTORY)
     form_get_type_explicit: bool = Field(default=False, exclude=True)
 
@@ -87,8 +90,11 @@ class BasicLot(BaseModel):
     @model_serializer(mode="wrap")
     def omit_empty_current_sale_count(self, handler):
         payload = handler(self)
-        if type(self) is BasicLot and isinstance(payload, dict) and payload.get("sale_count") is None:
-            payload.pop("sale_count", None)
+        if isinstance(payload, dict):
+            if type(self) is BasicLot and payload.get("sale_count") is None:
+                payload.pop("sale_count", None)
+            if not payload.get("resale_description"):
+                payload.pop("resale_description", None)
         return payload
 
     @model_validator(mode='after')

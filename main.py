@@ -12,9 +12,11 @@ from core.logger import logger
 from routers.health import health_router
 from routers.v1.admin_jobs import admin_jobs_router
 from routers.v1.admin_provider_usage import admin_provider_usage_router
+from routers.v1.admin_resale import admin_resale_router
 from routers.v1.filters import filters_router
 from routers.v1.history_lots import history_cars_router
 from routers.v1.lots import cars_router
+from routers.v1.resale_lots import resale_lots_router
 from routers.v1.sales_history import sales_history_router
 from routers.v1.similar_archived_sales import similar_sales_router
 from routers.v1.sitemaps import sitemaps_router
@@ -61,6 +63,7 @@ public_v1_router = APIRouter(prefix="/public/v1")
 
 public_v1_router.include_router(cars_router, prefix='/lot/current', tags=["Public Current Lots"])
 public_v1_router.include_router(history_cars_router, prefix='/lot/history', tags=["Public History Lots"])
+public_v1_router.include_router(resale_lots_router, prefix="/lot/resale", tags=["Public Resale Lots"])
 
 public_v1_router.include_router(filters_router, prefix='/filters', tags=["Filters"])
 
@@ -75,6 +78,7 @@ app.include_router(public_v1_router)
 
 admin_v1_router = APIRouter(prefix="/admin/v1")
 admin_v1_router.include_router(admin_jobs_router, prefix="/jobs", tags=["Admin Jobs"])
+admin_v1_router.include_router(admin_resale_router, prefix="/resale", tags=["Admin Resale"])
 admin_v1_router.include_router(
     admin_provider_usage_router, prefix="/provider-usage", tags=["Provider Usage"]
 )

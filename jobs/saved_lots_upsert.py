@@ -72,6 +72,9 @@ EXCLUDED_COLUMNS = frozenset(
         "purchase_price",
         "sale_history_fetched_at",
         "sale_count",
+        "purchased_for_resale",
+        "resale_price",
+        "resale_description",
     }
 )
 UPSERT_COLUMNS = tuple(

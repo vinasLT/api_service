@@ -215,6 +215,9 @@ _BODY_SKIP = frozenset(
         "purchase_price",
         "sale_history_fetched_at",
         "sale_count",
+        "purchased_for_resale",
+        "resale_price",
+        "resale_description",
     }
 )
 _SAVED_COLUMNS = {column.name for column in SavedLots.__table__.columns}

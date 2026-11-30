@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import JSON, DateTime, Index, String, func
+from sqlalchemy import JSON, Boolean, DateTime, Index, String, Text, false, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database.models import Base
@@ -11,6 +11,12 @@ class SavedLots(Base):
     __tablename__ = "saved_lots"
     __table_args__ = (
         Index("ix_saved_lots_lot_id_site", "lot_id", "site", unique=True),
+        Index(
+            "ix_saved_lots_purchased_for_resale",
+            "purchased_for_resale",
+            postgresql_where=text("purchased_for_resale IS TRUE"),
+            sqlite_where=text("purchased_for_resale = 1"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -109,3 +115,10 @@ class SavedLots(Base):
     purchase_price: Mapped[Optional[int]]
     sale_history_fetched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     sale_count: Mapped[Optional[int]]
+
+    # Vinas inventory. The sync jobs do not write these.
+    purchased_for_resale: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    resale_price: Mapped[Optional[int]]
+    resale_description: Mapped[Optional[str]] = mapped_column(Text)
