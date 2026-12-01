@@ -4,7 +4,7 @@ import math
 from datetime import datetime, timezone
 
 from rfc9457 import BadRequestProblem, NotFoundProblem
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auction_api.api import AuctionApiClient
@@ -40,10 +40,12 @@ def _resale_filters(q: str | None, site: object) -> list:
     filters = [SavedLots.purchased_for_resale.is_(True)]
     token = (q or "").replace(" ", "").upper()
     if token:
-        if token.isdigit():
-            filters.append(SavedLots.lot_id == token)
-        else:
-            filters.append(func.upper(SavedLots.vin) == token)
+        filters.append(
+            or_(
+                SavedLots.lot_id.icontains(token),
+                SavedLots.vin.icontains(token),
+            )
+        )
     match = site_match(site)
     if match is not None:
         filters.append(match)

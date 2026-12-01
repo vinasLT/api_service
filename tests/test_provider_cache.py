@@ -131,6 +131,12 @@ def _history(lot_id=9, price=50):
     )
 
 
+def test_history_lot_names_the_auction_from_the_site_number():
+    lot = BasicHistoryLot(lot_id=1, site=1)
+
+    assert lot.base_site == "copart"
+
+
 def test_query_key_ignores_request_objects():
     request = _Request("/public/v1/lot/current", [("site", "1"), ("make", "Ford")])
     first = query_key_builder(get_async_db, "ns", request=request, args=(), kwargs={"api": object()})

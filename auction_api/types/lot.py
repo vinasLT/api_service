@@ -13,6 +13,17 @@ class FormGetType(str, Enum):
     ACTIVE = 'active'
 
 
+def _auction_name(site) -> str | None:
+    """History rows often carry only the numeric site. Keep a missing site unset."""
+    if isinstance(site, str) and site.isdigit():
+        site = int(site)
+    if not isinstance(site, int):
+        return None
+    if site not in AuctionApiUtils.AUCTION_NUM.values():
+        return None
+    return AuctionApiUtils.num_to_auction_name(site)
+
+
 class BasicLot(BaseModel):
     lot_id: Optional[int] = None
     site: Optional[int] = None
@@ -85,6 +96,8 @@ class BasicLot(BaseModel):
                 data["form_get_type_explicit"] = bool(data.get("form_get_type_explicit"))
             else:
                 data["form_get_type_explicit"] = bool(data.get("form_get_type"))
+            if not data.get("base_site"):
+                data["base_site"] = _auction_name(data.get("site"))
         return data
 
     @model_serializer(mode="wrap")

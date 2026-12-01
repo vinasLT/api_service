@@ -345,6 +345,33 @@ def test_save_archives_a_history_only_vehicle(client, api):
     assert asyncio.run(read()).is_deleted is True
 
 
+def test_admin_list_filters_by_vin_fragment_lot_and_site(client):
+    test_client, maker = client
+    _seed(maker, lot_id="66986146", vin=VIN, purchased_for_resale=True, resale_price=2000)
+    _seed(
+        maker,
+        lot_id="70000001",
+        site=2,
+        base_site="iaai",
+        vin="2HGCM82633A004353",
+        purchased_for_resale=True,
+        resale_price=3000,
+    )
+
+    fragment = test_client.get("/admin/v1/resale", params={"q": VIN[-6:]})
+    assert fragment.status_code == 200
+    assert [item["lot_id"] for item in fragment.json()["data"]] == [66986146]
+
+    lot = test_client.get("/admin/v1/resale", params={"q": "700000"})
+    assert [item["lot_id"] for item in lot.json()["data"]] == [70000001]
+
+    other_site = test_client.get("/admin/v1/resale", params={"site": "iaai"})
+    assert [item["lot_id"] for item in other_site.json()["data"]] == [70000001]
+
+    missing = test_client.get("/admin/v1/resale", params={"q": "ZZZZ"})
+    assert missing.json()["data"] == []
+
+
 def test_public_list_and_marks_include_only_flagged_rows(client):
     test_client, maker = client
     _seed(maker, lot_id="42", purchased_for_resale=True, resale_price=10000, is_deleted=True)
