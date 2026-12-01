@@ -157,7 +157,7 @@ def test_identical_provider_calls_are_cached(fake_redis):
     calls = 0
 
     class Api:
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             nonlocal calls
             calls += 1
             return _history()
@@ -182,7 +182,7 @@ def test_not_found_is_cached(fake_redis):
     calls = 0
 
     class Api:
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             nonlocal calls
             calls += 1
             raise NotFoundProblem("Lot not found")
@@ -209,7 +209,7 @@ def test_concurrent_callers_share_one_provider_request(fake_redis):
     release = asyncio.Event()
 
     class Api:
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             nonlocal calls
             calls += 1
             started.set()
@@ -243,7 +243,7 @@ def test_cached_web_lot_stays_an_active_lot(fake_redis):
     calls = 0
 
     class Api:
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             nonlocal calls
             calls += 1
             return AuctionApiClient().process_response(
@@ -279,7 +279,7 @@ def test_cached_web_lot_stays_an_active_lot(fake_redis):
 
 def test_cached_web_lot_keeps_an_implicit_form_get_type(fake_redis):
     class Api:
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             return AuctionApiClient().process_response(
                 {"lot_id": 9, "site": 1, "vin": "PLAIN"},
                 schema,
@@ -333,7 +333,7 @@ def client(fake_redis):
             yield session
 
     class Stub(AuctionApiClient):
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             calls.append(schema.endpoint.value)
             if schema.endpoint == Endpoint.AVERAGE_PRICE:
                 return StatisticsData.model_validate(
@@ -402,7 +402,7 @@ def test_history_listing_clamps_size_to_25(client):
     seen: list[int | None] = []
 
     class SizedStub(AuctionApiClient):
-        async def request_with_schema(self, schema, data, **kwargs):
+        async def request_with_schema(self, schema, data):
             calls.append(schema.endpoint.value)
             seen.append(data.size)
             return BasicManyHistoryLot(

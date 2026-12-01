@@ -68,8 +68,7 @@ async def get_history_by_lot_id(
     logger.debug("New request to get history lot by lot id", extra={"data": data.model_dump(mode="json")})
     row = await find_saved_lot(db, data.lot_id, data.site)
     if row is not None:
-        if row.is_deleted and row.sale_history_fetched_at is None:
-            row = await ensure_sale_history(db, api, row)
+        row = await ensure_sale_history(db, api, row)
         return saved_lot_to_model(row)
 
     result = await cached_provider_call(

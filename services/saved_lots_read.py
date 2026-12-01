@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from auction_api.api import AuctionApiClient
 from auction_api.types.common import SiteEnum
-from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType, SaleHistoryItem
+from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType
 from auction_api.utils import AuctionApiUtils
 from core.logger import logger
 from database.models.saved_lots import SavedLots
@@ -147,9 +147,6 @@ def saved_lot_to_model(row: SavedLots) -> BasicHistoryLot:
         if value is not None:
             payload[name] = value
 
-    lot_id = payload.get("lot_id")
-    if isinstance(lot_id, str) and lot_id.isdigit():
-        payload["lot_id"] = int(lot_id)
     payload["form_get_type"] = (
         FormGetType.HISTORY if row.is_deleted else FormGetType.ACTIVE
     )
@@ -177,7 +174,7 @@ def sales_from_history(history: BasicHistoryLot | None) -> list[SaleHistoryOut]:
         return []
     sales: list[SaleHistoryOut] = []
     for item in history.sale_history or []:
-        record = item if isinstance(item, SaleHistoryItem) else SaleHistoryItem.model_validate(item)
+        record = item
         sales.append(
             SaleHistoryOut(
                 auction=AuctionApiUtils.num_to_auction_name(record.site).upper()
@@ -252,18 +249,15 @@ def apply_sale_fields(row: SavedLots, history: BasicHistoryLot | None) -> None:
         row.sale_history = []
     else:
         items = history.sale_history or []
-        row.sale_history = [
-            item.model_dump(mode="json") if isinstance(item, SaleHistoryItem) else item
-            for item in items
-        ]
+        row.sale_history = [item.model_dump(mode="json") for item in items]
         row.sale_status = history.sale_status
         row.sale_date = history.sale_date
         row.purchase_price = history.purchase_price
         if row.purchase_price is None and items:
             first = items[0]
-            row.purchase_price = getattr(first, "purchase_price", None)
-            row.sale_status = row.sale_status or getattr(first, "sale_status", None)
-            row.sale_date = row.sale_date or getattr(first, "sale_date", None)
+            row.purchase_price = first.purchase_price
+            row.sale_status = row.sale_status or first.sale_status
+            row.sale_date = row.sale_date or first.sale_date
     row.sale_history_fetched_at = datetime.now(timezone.utc)
 
 

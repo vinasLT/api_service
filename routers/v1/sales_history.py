@@ -27,8 +27,7 @@ async def get_sales_history(
 ) -> list[SaleHistoryOut]:
     row = await find_saved_lot(db, data.lot_id, data.site)
     if row is not None:
-        if row.is_deleted and row.sale_history_fetched_at is None:
-            row = await ensure_sale_history(db, api, row)
+        row = await ensure_sale_history(db, api, row)
         return sales_from_row(row)
 
     result: BasicHistoryLot = await cached_provider_call(

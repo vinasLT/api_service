@@ -29,13 +29,12 @@ async def get_by_lot_id_or_vin(
 ):
     logger.debug('New request to get lot by vin or lot', extra={'data': data.model_dump(mode='json')})
 
-    vin_or_lot = data.vin_or_lot.replace(" ", "").upper()
-    rows = await find_saved_vin_or_lot(db, data.site, vin_or_lot)
+    rows = await find_saved_vin_or_lot(db, data.site, data.vin_or_lot)
     if rows:
         lots = [saved_lot_to_model(row) for row in rows]
         return lots[0] if len(lots) == 1 else lots
 
-    result = await get_lot_vin_or_lot_id(api, data.site, vin_or_lot)
+    result = await get_lot_vin_or_lot_id(api, data.site, data.vin_or_lot)
     await store_catalog_lot(db, result)
     return result
 

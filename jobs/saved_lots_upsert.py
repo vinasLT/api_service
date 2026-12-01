@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from auction_api.types.db_lot import DBUpdateLot
 from core.logger import logger
+from core.time import as_utc
 from database.db.session import AsyncSessionLocal, engine_async
 from database.models.saved_lots import SavedLots
 
@@ -39,25 +40,6 @@ SAVE_RETRY_DELAY_SECONDS = 5
 STALE_SAVE_SESSION_SECONDS = 120
 JSON_COLUMNS = frozenset({"copart_exterior_360", "link_img_hd", "link_img_small"})
 STRING_COLUMNS = frozenset({"lot_id", "branch_number", "odometer_index", "zip"})
-INTEGER_COLUMNS = frozenset(
-    {
-        "site",
-        "salvage_id",
-        "odometer",
-        "price_new",
-        "price_future",
-        "current_bid",
-        "cost_priced",
-        "cost_repair",
-        "year",
-        "cylinders",
-        "location_id",
-        "sort_order",
-    }
-)
-FLOAT_COLUMNS = frozenset({"engine_size", "latitude", "longitude"})
-BOOL_COLUMNS = frozenset({"is_buynow", "is_offsite", "is_tbo", "is_title_pending"})
-DATETIME_COLUMNS = frozenset({"auction_date", "timed_auction_close_date", "updated_at"})
 EXCLUDED_COLUMNS = frozenset(
     {
         "id",
@@ -94,17 +76,15 @@ def _select_expr(name: str, column) -> str:
     quoted = _quote_identifier(name)
     if name == "updated_at":
         return f"COALESCE({quoted}::timestamptz, NOW())"
-    if name in JSON_COLUMNS or isinstance(column.type, JSON):
+    if isinstance(column.type, JSON):
         return f"{quoted}::json"
-    if name in DATETIME_COLUMNS or isinstance(column.type, DateTime):
+    if isinstance(column.type, DateTime):
         return f"{quoted}::timestamptz"
-    if name in BOOL_COLUMNS or isinstance(column.type, Boolean):
+    if isinstance(column.type, Boolean):
         return f"{quoted}::boolean"
-    if name in INTEGER_COLUMNS or isinstance(column.type, Integer):
+    if isinstance(column.type, Integer):
         return f"{quoted}::integer"
-    if name in FLOAT_COLUMNS or isinstance(column.type, Float):
-        return f"{quoted}::double precision"
-    if "double" in type(column.type).__name__.lower():
+    if isinstance(column.type, Float) or "double" in type(column.type).__name__.lower():
         return f"{quoted}::double precision"
     return quoted
 
@@ -280,29 +260,15 @@ def _prepare_lot_values(lot: DBUpdateLot) -> dict[str, Any]:
 
 
 def _prefer_incoming(current: dict[str, Any], incoming: dict[str, Any]) -> bool:
-    current_updated = current.get("updated_at")
-    incoming_updated = incoming.get("updated_at")
-    if incoming_updated is None:
-        return current_updated is None
-    if current_updated is None:
-        return True
-    return incoming_updated >= current_updated
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    return _prefer_updated(current.get("updated_at"), incoming.get("updated_at"))
 
 
 def _update_beats_delete(
     update_at: datetime | None, delete_at: datetime | None
 ) -> bool:
     """A current-feed row wins when it is the same age as the delete event or newer."""
-    update_at = _as_utc(update_at)
-    delete_at = _as_utc(delete_at)
+    update_at = as_utc(update_at)
+    delete_at = as_utc(delete_at)
     if update_at is None or delete_at is None:
         return True
     return update_at >= delete_at

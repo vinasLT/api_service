@@ -91,7 +91,7 @@ Catalog lookup checks `saved_lots` first, including when `site` is `all`. A hit 
 
 Full sale lists stay on `GET /sale-histories/lot-id` and `GET /sale-histories/vin` (`GET_LOT_HISTORY_BY_ID`, `GET_LOT_HISTORY_BY_VIN`). History search sends `size` of at most 25. Similar-sale prices use `GET /history-cars/statistic` with `period=6`, not `GET /history-cars`. The history-by-id, history-by-vin, and sales-history miss paths, plus gRPC `GetSaleHistory`, call `store_archival_lots`. That writes `sale_history`, `sale_status`, `sale_date`, `purchase_price`, and `sale_history_fetched_at`. A missing row is inserted archived. An existing row, including one that is still active, keeps `is_deleted` and the current-feed columns. gRPC `GetLot` calls `sale-histories/lot-id` only for a deleted feed row whose `sale_history_fetched_at` is unset. Lot lookup, sale history, and averages share `cached_provider_call`. The gRPC Redis cache remains for the current bid and the current-lot list.
 
-`sale_count` is optional on `BasicHistoryLot`. `prepare_web_response` copies an integer from `sale_count`, `sales_count`, `sale_histories_count`, or `count`. The generated gRPC `Lot` message has no such field, so `sale_count` stays in `LotRpc._LOT_PROTO_EXCLUDE_FIELDS`.
+`sale_count` is optional on `BasicHistoryLot`. `prepare_web_response` copies an integer from `sale_count`, `sales_count`, `sale_histories_count`, or `count`. The generated gRPC `Lot` message has no such field, so `sale_count` is dropped when the lot is converted to a proto.
 
 The sold sitemap streams every `is_deleted` row, so a history-only insert shows up there. A still-active lot stays out of that set.
 

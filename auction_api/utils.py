@@ -3,7 +3,6 @@ from typing import Union, TYPE_CHECKING
 from pydantic_core import PydanticCustomError
 from rfc9457 import BadRequestProblem, NotFoundProblem
 
-from auction_api.wmi_country import decode_wmi_country
 from core.logger import logger
 from request_schemas.lot import LotByIDIn, LotByVINIn
 
@@ -44,11 +43,6 @@ class AuctionApiUtils:
         elif auction.isdigit():
             return int(auction)
         raise PydanticCustomError('wrong_auction', 'Wrong auction')
-
-    @classmethod
-    def get_manufacturer_country(cls, vin: str | None) -> str | None:
-        return decode_wmi_country(vin)
-
 
 async def get_lot_vin_or_lot_id(api: "AuctionApiClient", site: "SiteEnum", vin_or_lot_id: str):
     """Lot ids use the catalog endpoint. A VIN uses the current endpoint, then all-time on 404."""

@@ -16,6 +16,7 @@ from services.cloudflare_cache import cloudflare_configured, purge_lot_urls
 from jobs.common import has_saved_lots, run_job
 from jobs.locks import SAVED_LOTS_WRITE_LOCK, advisory_lock
 from jobs.saved_lots_upsert import (
+    SQLITE_MAX_BIND_PARAMETERS,
     MAX_CONCURRENT_SAVES,
     create_save_engine,
     feed_revived_keys,
@@ -25,7 +26,6 @@ from request_schemas.db_save_schemas import DBCurrentDeleteIn, DBCurrentUpdateIn
 
 PAGE_SIZE = 1000
 MAX_IN_FLIGHT_PAGES = 6
-SQLITE_MAX_BIND_PARAMETERS = 900
 # Each deleted lot is its own OR branch. A few hundred of those overflow
 # PostgreSQL's parser stack (max_stack_depth / StatementTooComplexError).
 DELETE_MARK_BATCH = 40

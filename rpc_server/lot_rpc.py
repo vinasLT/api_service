@@ -1,5 +1,5 @@
 import traceback
-from typing import Optional, Any, Dict, Callable, TypeVar
+from typing import Optional, Any, Dict, TypeVar
 from functools import wraps
 
 import grpc
@@ -13,7 +13,12 @@ from config import settings
 from core.logger import logger
 from database.db.session import AsyncSessionLocal
 from rpc_server.cache import RedisCache, CacheKeyBuilder
-from services.provider_cache import TTL_HISTORY_CARS_SIMILAR, cached_provider_call, sale_history_ttl
+from services.provider_cache import (
+    TTL_HISTORY_CARS_SIMILAR,
+    _serialize,
+    cached_provider_call,
+    sale_history_ttl,
+)
 from services.saved_lots_read import (
     ensure_sale_history,
     find_saved_lot,
@@ -162,14 +167,8 @@ class BaseRpcService:
 
 
 class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
-    TTL_LOT = 10 * 60
     TTL_CURRENT_BID = 10 * 60
-    TTL_SALE_HISTORY = 60 * 60
-    TTL_VIN_LOOKUP = 30 * 60
     TTL_CURRENT_LOTS = 60 * 60
-    TTL_AVERAGE_PRICE = 60 * 360
-
-    _LOT_PROTO_EXCLUDE_FIELDS = frozenset({'manufacturer_country', 'sale_count'})
 
     async def _store_provider_lot(self, lot, store) -> None:
         if not lot:
@@ -190,9 +189,6 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         else:
             lot_dict = dict(lot_data)
 
-        for field in self._LOT_PROTO_EXCLUDE_FIELDS:
-            lot_dict.pop(field, None)
-
         known = {field.name for field in lot_pb2.Lot.DESCRIPTOR.fields}
         return lot_pb2.Lot(**{key: value for key, value in lot_dict.items() if key in known})
 
@@ -205,32 +201,21 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         response_lot = self._convert_to_lot_proto(lot)
         return response_class(lot=[response_lot])
 
-    def _prepare_cache_data(self, data: Any) -> Any:
-        if isinstance(data, list):
-            return [
-                item.model_dump(mode='json', exclude_none=True) if hasattr(item, 'model_dump') else item
-                for item in data
-            ]
-        elif hasattr(data, 'model_dump'):
-            return data.model_dump(mode='json', exclude_none=True)
-        return data
-
     async def _execute_with_cache(
             self,
             cache_key: str,
             api_method: EndpointSchema,
             api_params: Any,
             ttl: int,
-            transform_func: Optional[Callable] = None
     ) -> Any:
         cached_data = await self.cache_manager.get_cached_data(cache_key)
         if cached_data:
-            return transform_func(cached_data) if transform_func else cached_data
+            return cached_data
 
         result = await self.api.request_with_schema(api_method, api_params)
 
         if result:
-            cache_data = self._prepare_cache_data(result)
+            cache_data = _serialize(result)
             await self.cache_manager.set_cache_data(cache_key, cache_data, ttl)
 
         return result
@@ -278,8 +263,7 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         async with AsyncSessionLocal() as db:
             row = await find_saved_lot(db, request.lot_id, request.site or None)
             if row is not None:
-                if row.is_deleted and row.sale_history_fetched_at is None:
-                    row = await ensure_sale_history(db, self.api, row)
+                row = await ensure_sale_history(db, self.api, row)
                 return self._process_lot_response(
                     saved_lot_to_model(row), lot_pb2.GetLotResponse
                 )
@@ -343,8 +327,7 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         async with AsyncSessionLocal() as db:
             row = await find_saved_lot(db, request.lot_id, request.site or None)
             if row is not None:
-                if row.is_deleted and row.sale_history_fetched_at is None:
-                    row = await ensure_sale_history(db, self.api, row)
+                row = await ensure_sale_history(db, self.api, row)
                 lot = saved_lot_to_model(row)
             else:
                 lot = await cached_provider_call(
@@ -366,7 +349,7 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         data = {
             'page': request.page,
             'size': request.size,
-            'site': self._parse_site_enum(request.site) if request.site else None,
+            'site': self._parse_site_enum(request.site),
             'make': request.make,
             'model': request.model,
             'year_from': request.year_from,
@@ -378,8 +361,8 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             'odometer_max': request.odometer_max,
             'drive': [request.drive] if request.drive else None,
             'status': [request.status] if request.status else None,
-            'auction_date_from': request.auction_date_from if request.auction_date_from else None,
-            'auction_date_to': request.auction_date_to if request.auction_date_to else None,
+            'auction_date_from': request.auction_date_from,
+            'auction_date_to': request.auction_date_to,
         }
 
         data = self._clean_request_data(data)

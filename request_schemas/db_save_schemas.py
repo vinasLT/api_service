@@ -12,10 +12,6 @@ class DBDateBase(BaseModel):
     sort: str | None = Field(default=None)
 
 
-class DBAllLotsIn(DBPaginationBase):
-    pass
-
-
 class DBCurrentUpdateIn(DBPaginationBase, DBDateBase):
     only_with_auction_date: bool = False
     lot_id: int | None = Field(default=None)

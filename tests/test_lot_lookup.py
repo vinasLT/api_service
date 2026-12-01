@@ -63,7 +63,7 @@ class RecordingApi:
         self.GET_LOT_BY_VIN_FOR_CURRENT = AuctionApiClient.GET_LOT_BY_VIN_FOR_CURRENT
         self.GET_LOT_BY_VIN_FOR_ALL_TIME = AuctionApiClient.GET_LOT_BY_VIN_FOR_ALL_TIME
 
-    async def request_with_schema(self, schema, data, **kwargs):
+    async def request_with_schema(self, schema, data):
         self.calls.append((schema.endpoint.value, data.model_dump(exclude_none=True)))
         return await self.handler(schema, data)
 

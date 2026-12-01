@@ -28,7 +28,7 @@ _OK = "ok"
 
 def cache_key(endpoint: str, data: BaseModel) -> str:
     payload = data.model_dump(exclude_none=True, mode="json")
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return f"prov:{endpoint}:{canonical}"
 
 
@@ -125,8 +125,6 @@ async def _read(key: str) -> dict | None:
         return None
     if not raw:
         return None
-    if isinstance(raw, bytes):
-        raw = raw.decode()
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
@@ -139,7 +137,7 @@ async def _write(key: str, payload: dict, ttl: int) -> None:
     if client is None:
         return
     try:
-        await client.set(key, json.dumps(payload, default=str).encode(), ex=ttl)
+        await client.set(key, json.dumps(payload).encode(), ex=ttl)
     except Exception as exc:
         logger.warning(f"Provider cache write failed: {exc}")
 

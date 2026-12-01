@@ -1,7 +1,7 @@
 """Vinas direct-sale inventory stored on saved_lots."""
 
 import math
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 
 from rfc9457 import BadRequestProblem, NotFoundProblem
 from sqlalchemy import func, or_, select
@@ -12,6 +12,8 @@ from auction_api.types.lot import BasicHistoryLot
 from auction_api.types.search import BasicManyCurrentLots
 from auction_api.utils import AuctionApiUtils
 from database.models.saved_lots import SavedLots
+from database.models.status import Status
+from database.models.transmission import Transmission
 from request_schemas.lot import LotByIDIn, LotByVINIn
 from request_schemas.resale import ResaleMark, ResaleMarksOut, ResaleSaveIn
 from services.saved_lots_read import (
@@ -36,7 +38,40 @@ def require_resale_price(purchased_for_resale: bool, resale_price: int | None) -
         raise BadRequestProblem(detail="A positive selling price in USD is required")
 
 
-def _resale_filters(q: str | None, site: object) -> list:
+def _text_equals(column, value: str | None):
+    text = (value or "").strip()
+    if not text:
+        return None
+    return func.lower(column) == text.lower()
+
+
+def _slug_equals(column, model, slug: str | None, *, empty_slug: str):
+    text = (slug or "").strip()
+    if not text:
+        return None
+    name = select(model.name).where(model.slug == text).limit(1).scalar_subquery()
+    named = func.lower(column) == func.lower(name)
+    if text != empty_slug:
+        return named
+    return or_(column.is_(None), func.trim(column) == "", named)
+
+
+def _resale_filters(
+    q: str | None,
+    site: object,
+    *,
+    make: str | None = None,
+    vehicle_type: str | None = None,
+    transmission: str | None = None,
+    status: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    odometer_min: int | None = None,
+    odometer_max: int | None = None,
+    cylinders: list[int] | None = None,
+    auction_date_from: date | None = None,
+    auction_date_to: date | None = None,
+) -> list:
     filters = [SavedLots.purchased_for_resale.is_(True)]
     token = (q or "").replace(" ", "").upper()
     if token:
@@ -46,9 +81,31 @@ def _resale_filters(q: str | None, site: object) -> list:
                 SavedLots.vin.icontains(token),
             )
         )
-    match = site_match(site)
-    if match is not None:
-        filters.append(match)
+    for clause in (
+        site_match(site),
+        _text_equals(SavedLots.make, make),
+        _text_equals(SavedLots.vehicle_type, vehicle_type),
+        _slug_equals(SavedLots.transmission, Transmission, transmission, empty_slug="undefined"),
+        _slug_equals(SavedLots.status, Status, status, empty_slug="unknown"),
+    ):
+        if clause is not None:
+            filters.append(clause)
+    if year_from is not None:
+        filters.append(SavedLots.year >= year_from)
+    if year_to is not None:
+        filters.append(SavedLots.year <= year_to)
+    if odometer_min is not None:
+        filters.append(SavedLots.odometer >= odometer_min)
+    if odometer_max is not None:
+        filters.append(SavedLots.odometer <= odometer_max)
+    if cylinders:
+        filters.append(SavedLots.cylinders.in_(cylinders))
+    if auction_date_from is not None:
+        start = datetime.combine(auction_date_from, time.min, tzinfo=timezone.utc)
+        filters.append(SavedLots.auction_date >= start)
+    if auction_date_to is not None:
+        end = datetime.combine(auction_date_to, time.max, tzinfo=timezone.utc)
+        filters.append(SavedLots.auction_date <= end)
     return filters
 
 
@@ -59,11 +116,35 @@ async def list_resale_page(
     site: object,
     page: int,
     size: int,
+    make: str | None = None,
+    vehicle_type: str | None = None,
+    transmission: str | None = None,
+    status: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    odometer_min: int | None = None,
+    odometer_max: int | None = None,
+    cylinders: list[int] | None = None,
+    auction_date_from: date | None = None,
+    auction_date_to: date | None = None,
 ) -> BasicManyCurrentLots:
-    filters = _resale_filters(q, site)
+    filters = _resale_filters(
+        q,
+        site,
+        make=make,
+        vehicle_type=vehicle_type,
+        transmission=transmission,
+        status=status,
+        year_from=year_from,
+        year_to=year_to,
+        odometer_min=odometer_min,
+        odometer_max=odometer_max,
+        cylinders=cylinders,
+        auction_date_from=auction_date_from,
+        auction_date_to=auction_date_to,
+    )
     count = int(
         await db.scalar(select(func.count()).select_from(SavedLots).where(*filters))
-        or 0
     )
     result = await db.execute(
         select(SavedLots)
@@ -76,7 +157,7 @@ async def list_resale_page(
     return BasicManyCurrentLots(
         size=size,
         page=page,
-        pages=math.ceil(count / size) if count else 0,
+        pages=math.ceil(count / size),
         count=count,
         data=[saved_lot_to_model(row) for row in rows],
     )
@@ -120,19 +201,17 @@ async def lookup_resale(
     site: object,
     vin_or_lot: str,
 ) -> list[BasicHistoryLot]:
-    token = vin_or_lot.replace(" ", "").upper()
-    rows = await find_saved_vin_or_lot(db, site, token)
+    rows = await find_saved_vin_or_lot(db, site, vin_or_lot)
     if rows:
         return [saved_lot_to_model(row) for row in rows]
-    lots, _archived = await load_provider_vehicle(api, site, token)
+    lots, _archived = await load_provider_vehicle(api, site, vin_or_lot)
     return lots
 
 
 async def get_public_resale_lot(
     db: AsyncSession, *, site: object, vin_or_lot: str
 ) -> BasicHistoryLot:
-    token = vin_or_lot.replace(" ", "").upper()
-    rows = await find_saved_vin_or_lot(db, site, token)
+    rows = await find_saved_vin_or_lot(db, site, vin_or_lot)
     flagged = [row for row in rows if row.purchased_for_resale]
     if not flagged:
         raise NotFoundProblem(detail="Vehicle is not for resale")
@@ -140,8 +219,7 @@ async def get_public_resale_lot(
 
 
 def _choose_lots(result, site: object) -> list[BasicHistoryLot]:
-    items = result if isinstance(result, list) else [result]
-    lots = _coerce_lots(items)
+    lots = _coerce_lots(result)
     if not lots:
         raise NotFoundProblem(detail="Vehicle not found")
     site_num = site_number(site)
@@ -191,8 +269,6 @@ async def load_provider_vehicle(
 
 
 def _new_row(lot: BasicHistoryLot, *, archived: bool) -> SavedLots:
-    if lot.lot_id is None or lot.site is None:
-        raise NotFoundProblem(detail="Vehicle not found")
     now = datetime.now(timezone.utc)
     row = SavedLots(
         lot_id=str(lot.lot_id),
@@ -201,14 +277,11 @@ def _new_row(lot: BasicHistoryLot, *, archived: bool) -> SavedLots:
         deleted_at=now if archived else None,
     )
     _assign_body(row, lot)
-    row.is_deleted = archived
-    row.deleted_at = now if archived else None
     return row
 
 
 def _apply_resale(row: SavedLots, data: ResaleSaveIn) -> None:
     description = clean_description(data.resale_description)
-    require_resale_price(data.purchased_for_resale, data.resale_price)
     if data.purchased_for_resale:
         row.resale_price = data.resale_price
         row.resale_description = description
@@ -219,13 +292,12 @@ async def save_resale(
     db: AsyncSession, api: AuctionApiClient, data: ResaleSaveIn
 ) -> BasicHistoryLot:
     require_resale_price(data.purchased_for_resale, data.resale_price)
-    token = data.vin_or_lot.replace(" ", "").upper()
-    rows = await find_saved_vin_or_lot(db, data.site, token)
+    rows = await find_saved_vin_or_lot(db, data.site, data.vin_or_lot)
     if rows:
         row = rows[0]
         _apply_resale(row, data)
     else:
-        lots, archived = await load_provider_vehicle(api, data.site, token)
+        lots, archived = await load_provider_vehicle(api, data.site, data.vin_or_lot)
         row = _new_row(lots[0], archived=archived)
         _apply_resale(row, data)
         db.add(row)

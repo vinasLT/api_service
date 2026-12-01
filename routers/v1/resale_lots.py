@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 from fastapi_cache.decorator import cache
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +23,17 @@ resale_lots_router = APIRouter()
 async def list_public_resale(
     q: str | None = None,
     site: str | None = None,
+    make: str | None = None,
+    vehicle_type: str | None = None,
+    transmission: str | None = None,
+    status: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    odometer_min: int | None = Query(None, ge=0),
+    odometer_max: int | None = Query(None, ge=0),
+    cylinders: list[int] | None = Query(None),
+    auction_date_from: date | None = None,
+    auction_date_to: date | None = None,
     page: int = Query(1, ge=1),
     size: int = Query(30, ge=1, le=100),
     marks: bool = False,
@@ -28,7 +41,24 @@ async def list_public_resale(
 ):
     if marks:
         return await list_resale_marks(db)
-    return await list_resale_page(db, q=q, site=site, page=page, size=size)
+    return await list_resale_page(
+        db,
+        q=q,
+        site=site,
+        page=page,
+        size=size,
+        make=make,
+        vehicle_type=vehicle_type,
+        transmission=transmission,
+        status=status,
+        year_from=year_from,
+        year_to=year_to,
+        odometer_min=odometer_min,
+        odometer_max=odometer_max,
+        cylinders=cylinders,
+        auction_date_from=auction_date_from,
+        auction_date_to=auction_date_to,
+    )
 
 
 @resale_lots_router.get(

@@ -33,12 +33,12 @@ def _item_average(item: StatItem) -> float | None:
 
 
 def prices_from_statistics(stats: StatisticsData) -> SimilarArchivedSalesPricesOut:
-    items = [item for item in stats.root.values() if isinstance(item, StatItem)]
+    items = list(stats.root.values())
     if not items:
         return SimilarArchivedSalesPricesOut()
 
-    mins = [item.min for item in items if isinstance(item.min, int)]
-    maxs = [item.max for item in items if isinstance(item.max, int)]
+    mins = [item.min for item in items if item.min is not None]
+    maxs = [item.max for item in items if item.max is not None]
     weighted_total = 0.0
     weighted_count = 0
     for item in items:
@@ -88,13 +88,12 @@ async def get_similar_sales_prices(
     if not data.model:
         return SimilarArchivedSalesPricesOut()
 
-    year_from = data.year - 5 if data.year is not None else None
-    year_to = data.year + 5 if data.year is not None else None
+    search = _build_history_search_params(data)
     request = GetAveragedPriceIn(
         make=data.make,
         model=data.model,
-        year_from=year_from,
-        year_to=year_to,
+        year_from=search.year_from,
+        year_to=search.year_to,
         period=STATISTIC_PERIOD_MONTHS,
     )
     stats = await cached_provider_call(

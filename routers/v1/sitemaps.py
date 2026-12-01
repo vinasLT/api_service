@@ -13,15 +13,15 @@ from rfc9457 import NotFoundProblem
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
 from config import settings
+from jobs.sitemap_generator import STATIC_SITEMAP_SUFFIXES, _MISSING_OBJECT_CODES
 
 sitemaps_router = APIRouter()
 
-SITEMAP_SUFFIXES = (".xml", ".xml.gz")
+SITEMAP_SUFFIXES = STATIC_SITEMAP_SUFFIXES
 XML_MEDIA_TYPE = "application/xml; charset=utf-8"
 CACHE_CONTROL = "public, max-age=300"
 CHUNK_SIZE = 64 * 1024
 _PATH_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
-_MISSING_OBJECT_CODES = {"403", "404", "NoSuchKey", "NotFound", "AccessDenied"}
 
 
 @lru_cache

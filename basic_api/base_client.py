@@ -19,7 +19,6 @@ T = TypeVar("T", bound=BaseModel)
 # filtered to one auction. Search calls still ask both auctions.
 _ALL_SITE_VALUES = {"all", "3"}
 _OMIT_SITE_ENDPOINTS = {
-    "cars/{lot_id}",
     "cars/lot-id/web",
     "cars/current-bid",
     "sale-histories/lot-id",
@@ -69,8 +68,8 @@ class BaseClient(ABC):
             raise BadRequestProblem(detail='Request to API Failed') from e
 
     @log_async_execution_time('Request to external API')
-    async def request_with_schema(self, schema: "EndpointSchema", data: BaseModel, **kwargs) -> Type[T]:
-        url = self._build_url(schema.endpoint.format(**kwargs))
+    async def request_with_schema(self, schema: "EndpointSchema", data: BaseModel) -> Type[T]:
+        url = self._build_url(schema.endpoint)
 
         payload = provider_params(schema, data)
 

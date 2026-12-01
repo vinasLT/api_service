@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.triggers.cron import CronTrigger
 
+from core.time import as_utc
 from database.crud.job_runs import JobRunsService
 from database.models.job_runs import JobRun
 from jobs.job_runs import (
@@ -44,15 +45,6 @@ ALL_STATUSES = (
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def as_utc(value: datetime | None) -> datetime | None:
-    """SQLite returns naive datetimes; those values were stored as UTC."""
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def error_summary(error: str | None) -> str | None:

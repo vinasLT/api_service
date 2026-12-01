@@ -35,7 +35,6 @@ async def purge_lot_urls(rows: Iterable) -> None:
     endpoint = _PURGE_URL.format(zone_id=settings.CLOUDFLARE_ZONE_ID)
     headers = {
         "Authorization": f"Bearer {settings.CLOUDFLARE_API_TOKEN}",
-        "Content-Type": "application/json",
     }
     try:
         async with httpx.AsyncClient(timeout=10) as client:

@@ -5,6 +5,7 @@ from typing import Optional
 from pydantic import BaseModel, Field, HttpUrl, model_serializer, model_validator
 
 from auction_api.utils import AuctionApiUtils
+from auction_api.wmi_country import decode_wmi_country
 from core.logger import logger
 
 
@@ -131,7 +132,7 @@ class BasicLot(BaseModel):
             data.form_get_type = FormGetType.HISTORY
 
         if data.vin and data.manufacturer_country is None:
-            data.manufacturer_country = AuctionApiUtils.get_manufacturer_country(data.vin)
+            data.manufacturer_country = decode_wmi_country(data.vin)
 
         return data
 

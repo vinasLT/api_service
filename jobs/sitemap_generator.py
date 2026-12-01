@@ -17,6 +17,7 @@ from sqlalchemy import Row, Select, case, func, select
 
 from config import settings
 from core.logger import logger
+from core.time import as_utc
 from database.db.session import AsyncSessionLocal
 from database.models.saved_lots import SavedLots
 from jobs.common import has_saved_lots, run_job
@@ -46,14 +47,8 @@ SITEMAP_NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8"?>\n'
 XML_CONTENT_TYPE = "application/xml"
 
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
 def _w3c_datetime(value: datetime) -> str:
-    return _as_utc(value).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    return as_utc(value).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
 def _path_segment(value: str) -> str:
@@ -87,7 +82,7 @@ def _lot_lastmod(row: Row) -> datetime | None:
         value = getattr(row, "deleted_at", None) or getattr(row, "created_at", None)
     else:
         value = getattr(row, "created_at", None)
-    return _as_utc(value) if value is not None else None
+    return as_utc(value)
 
 
 def _require_site_url() -> str:

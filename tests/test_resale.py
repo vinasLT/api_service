@@ -20,6 +20,8 @@ from auction_api.types.lot import BasicLot
 from config import Permissions
 from database.db.session import get_async_db
 from database.models.saved_lots import SavedLots
+from database.models.status import Status
+from database.models.transmission import Transmission
 from dependencies.auction_api_service import get_auction_api_service
 from main import app
 
@@ -48,7 +50,7 @@ class FakeApi:
         self.history_lot: dict[int, BasicLot] = {}
         self.history_vin: dict[str, BasicLot] = {}
 
-    async def request_with_schema(self, schema, data, **kwargs):
+    async def request_with_schema(self, schema, data):
         self.calls.append(schema.endpoint.value)
         endpoint = schema.endpoint
         if endpoint is Endpoint.LOT_BY_ID_WEB:
@@ -105,6 +107,8 @@ def client(api, monkeypatch):
     async def prepare():
         async with engine.begin() as connection:
             await connection.run_sync(SavedLots.__table__.create)
+            await connection.run_sync(Status.__table__.create)
+            await connection.run_sync(Transmission.__table__.create)
 
     asyncio.run(prepare())
     maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -370,6 +374,64 @@ def test_admin_list_filters_by_vin_fragment_lot_and_site(client):
 
     missing = test_client.get("/admin/v1/resale", params={"q": "ZZZZ"})
     assert missing.json()["data"] == []
+
+
+def test_public_list_applies_sidebar_filters(client):
+    test_client, maker = client
+    _seed(
+        maker,
+        lot_id="46447630",
+        site=2,
+        base_site="iaai",
+        vin="1G1YY6789E5100001",
+        year=1984,
+        make="Chevrolet",
+        model="Corvette",
+        vehicle_type="Automobile",
+        transmission="Automatic",
+        status="Run & Drive",
+        cylinders=8,
+        odometer=1,
+        auction_date=datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc),
+        purchased_for_resale=True,
+        resale_price=2000,
+    )
+
+    async def seed_names():
+        async with maker() as session:
+            session.add_all(
+                [
+                    Transmission(name="Automatic", slug="automatic"),
+                    Transmission(name="Manual", slug="manual"),
+                    Status(name="Run & Drive", slug="run-drive"),
+                    Status(name="Stationary", slug="stationary"),
+                ]
+            )
+            await session.commit()
+
+    asyncio.run(seed_names())
+
+    def ids(**params):
+        response = test_client.get("/public/v1/lot/resale", params=params)
+        assert response.status_code == 200
+        return [item["lot_id"] for item in response.json()["data"]]
+
+    assert ids(make="chevrolet", vehicle_type="automobile") == [46447630]
+    assert ids(transmission="automatic", status="run-drive", cylinders=8) == [46447630]
+    assert ids(site="iaai", year_from=1980, year_to=1990, odometer_max=10) == [46447630]
+    assert ids(
+        auction_date_from="2026-12-01",
+        auction_date_to="2026-12-01",
+    ) == [46447630]
+    assert ids(site="copart") == []
+    assert ids(make="Nissan") == []
+    assert ids(transmission="manual") == []
+    assert ids(status="stationary") == []
+    assert ids(cylinders=4) == []
+    assert ids(year_from=1990) == []
+    assert ids(odometer_min=2) == []
+    assert ids(auction_date_from="2026-12-02") == []
+    assert ids(vehicle_type="motorcycle") == []
 
 
 def test_public_list_and_marks_include_only_flagged_rows(client):

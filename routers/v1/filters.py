@@ -46,8 +46,6 @@ async def filters(
         raise NotFoundProblem(detail="Vehicle type not found")
 
     makes = await make_service.get_makes_by_vehicle_type(vehicle_type)
-    if not makes:
-        return []
     return [FilterRead.model_validate(make_obj) for make_obj in makes]
 
 @filters_router.get("/{vehicle_type_slug}/makes/{make_slug}/models",
