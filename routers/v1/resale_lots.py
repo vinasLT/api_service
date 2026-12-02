@@ -19,7 +19,7 @@ resale_lots_router = APIRouter()
     response_model=BasicManyCurrentLots | ResaleMarksOut,
     description="Vehicles Vinas purchased for direct sale",
 )
-@cache(expire=60, key_builder=query_key_builder)
+@cache(expire=60, namespace="resale", key_builder=query_key_builder)
 async def list_public_resale(
     q: str | None = None,
     site: str | None = None,
@@ -66,7 +66,7 @@ async def list_public_resale(
     response_model=BasicHistoryLot,
     description="One vehicle Vinas purchased for direct sale",
 )
-@cache(expire=60, key_builder=query_key_builder)
+@cache(expire=60, namespace="resale", key_builder=query_key_builder)
 async def get_public_resale(
     vin_or_lot: str,
     site: str | None = None,

@@ -21,7 +21,7 @@ cars_router = APIRouter()
 
 @cars_router.get("/vin-or-lot-id", response_model=list[BasicLot] | list[BasicHistoryLot] | BasicLot | BasicHistoryLot,
                  description='Get lot by vin or lot id')
-@cache(expire=60 * 15, key_builder=query_key_builder)
+@cache(expire=60 * 15, namespace="lot-lookup", key_builder=query_key_builder)
 async def get_by_lot_id_or_vin(
     data: VinOrLotIn = Query(...),
     db: AsyncSession = Depends(get_async_db),

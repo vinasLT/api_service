@@ -4,8 +4,11 @@ import hashlib
 from collections.abc import Callable
 from typing import Any
 
+from fastapi_cache import FastAPICache
 from starlette.requests import Request
 from starlette.responses import Response
+
+from core.logger import logger
 
 
 def query_key_builder(
@@ -26,3 +29,16 @@ def query_key_builder(
         raw = f"{func.__module__}:{func.__name__}"
     digest = hashlib.md5(raw.encode()).hexdigest()
     return f"{namespace}:{digest}"
+
+
+async def clear_cache_namespaces(*namespaces: str) -> None:
+    """Drop cached responses for the given route namespaces.
+
+    A missing cache (Redis down at startup) must not fail the request that
+    changed the data.
+    """
+    for namespace in namespaces:
+        try:
+            await FastAPICache.clear(namespace=namespace)
+        except Exception as exc:
+            logger.warning(f"Could not clear cache namespace {namespace}: {exc}")

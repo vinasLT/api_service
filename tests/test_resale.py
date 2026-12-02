@@ -486,3 +486,36 @@ def test_public_lot_is_not_found_when_the_flag_is_off(client):
     assert shown.status_code == 200
     assert shown.json()["resale_price"] == 10000
     assert "resale_description" not in shown.json()
+
+
+def test_cached_lookup_reflects_resale_flag_after_save(client):
+    test_client, maker = client
+    _seed(maker, purchased_for_resale=False)
+    lookup = "/public/v1/lot/current/vin-or-lot-id"
+    params = {"vin_or_lot": "42", "site": "copart"}
+
+    before = test_client.get(lookup, params=params)
+    assert before.status_code == 200
+    assert before.headers["X-FastAPI-Cache"] == "MISS"
+    assert before.json()["purchased_for_resale"] is False
+
+    cached = test_client.get(lookup, params=params)
+    assert cached.headers["X-FastAPI-Cache"] == "HIT"
+    assert cached.json()["purchased_for_resale"] is False
+
+    saved = test_client.put(
+        "/admin/v1/resale",
+        json={
+            "site": "copart",
+            "vin_or_lot": "42",
+            "purchased_for_resale": True,
+            "resale_price": 1000,
+        },
+    )
+    assert saved.status_code == 200
+
+    after = test_client.get(lookup, params=params)
+    assert after.status_code == 200
+    assert after.headers["X-FastAPI-Cache"] == "MISS"
+    assert after.json()["purchased_for_resale"] is True
+    assert after.json()["resale_price"] == 1000

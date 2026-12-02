@@ -10,6 +10,7 @@ from database.db.session import get_async_db
 from dependencies.auction_api_service import get_auction_api_service
 from request_schemas.resale import ResaleLookupOut, ResaleSaveIn
 from schemas.vin_or_lot import VinOrLotIn
+from services.http_cache import clear_cache_namespaces
 from services.resale import list_resale_page, lookup_resale, save_resale
 
 admin_resale_router = APIRouter()
@@ -62,4 +63,6 @@ async def update_resale_vehicle(
     db: AsyncSession = Depends(get_async_db),
     api: AuctionApiClient = Depends(get_auction_api_service),
 ):
-    return await save_resale(db, api, data)
+    saved = await save_resale(db, api, data)
+    await clear_cache_namespaces("lot-lookup", "resale")
+    return saved
