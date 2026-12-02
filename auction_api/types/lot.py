@@ -114,22 +114,26 @@ class BasicLot(BaseModel):
     @model_validator(mode='after')
     @classmethod
     def validate_together(cls, data):
-        try:
-            auction_date = data.auction_date
-            if auction_date:
-                now = datetime.now(UTC)
-                if auction_date > now:
-                    data.form_get_type = FormGetType.ACTIVE
+        # An explicit value wins. FastAPI re-validates every response against
+        # response_model, so a saved row forced active must not be re-derived
+        # from a past auction_date.
+        if not data.form_get_type_explicit:
+            try:
+                auction_date = data.auction_date
+                if auction_date:
+                    now = datetime.now(UTC)
+                    if auction_date > now:
+                        data.form_get_type = FormGetType.ACTIVE
+                    else:
+                        data.form_get_type = FormGetType.HISTORY
                 else:
-                    data.form_get_type = FormGetType.HISTORY
-            else:
-                # Only a real sale date marks the lot archived. The field existing
-                # on the model is not enough, so an explicit active value is kept.
-                if getattr(data, 'sale_date', None):
-                    data.form_get_type = FormGetType.HISTORY
-        except Exception as e:
-            logger.exception(f'Failed to parse auction_date: {e}')
-            data.form_get_type = FormGetType.HISTORY
+                    # Only a real sale date marks the lot archived. The field
+                    # existing on the model is not enough.
+                    if getattr(data, 'sale_date', None):
+                        data.form_get_type = FormGetType.HISTORY
+            except Exception as e:
+                logger.exception(f'Failed to parse auction_date: {e}')
+                data.form_get_type = FormGetType.HISTORY
 
         if data.vin and data.manufacturer_country is None:
             data.manufacturer_country = decode_wmi_country(data.vin)

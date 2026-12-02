@@ -2,14 +2,21 @@ import asyncio
 from datetime import datetime, timezone
 
 import pytest
+from fastapi.testclient import TestClient
+from fastapi_cache import FastAPICache
+from fastapi_cache.backends.inmemory import InMemoryBackend
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
 import jobs.saved_lots_upsert as upsert
 from auction_api.api import AuctionApiClient
 from auction_api.types.db_lot import DBUpdateLot
 from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType, SaleHistoryItem
+from database.db.session import get_async_db
 from database.models import Base, SavedLots
+from dependencies.auction_api_service import get_auction_api_service
+from main import app
 from services.saved_lots_read import (
     find_saved_lot,
     find_saved_vin_or_lot,
@@ -283,6 +290,115 @@ def test_active_buy_now_with_a_not_sold_attempt_stays_active():
     assert lot.purchase_price is None
     sales = sales_from_row(row)
     assert [(sale.status, sale.final_bid) for sale in sales] == [("Not sold", 5000)]
+
+
+class _NoProviderApi:
+    async def request_with_schema(self, schema, data):
+        raise AssertionError(f"catalog hit must not call {schema.endpoint.value}")
+
+
+@pytest.fixture
+def lookup_client(monkeypatch):
+    async def fail_redis():
+        raise RuntimeError("redis disabled")
+
+    monkeypatch.setattr("services.redis_client.init_redis", fail_redis)
+    engine = create_async_engine(
+        "sqlite+aiosqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    async def prepare():
+        async with engine.begin() as connection:
+            await connection.run_sync(SavedLots.__table__.create)
+
+    asyncio.run(prepare())
+    maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    async def override_db():
+        async with maker() as session:
+            yield session
+
+    app.dependency_overrides[get_async_db] = override_db
+    app.dependency_overrides[get_auction_api_service] = _NoProviderApi
+    with TestClient(app) as client:
+        FastAPICache.init(InMemoryBackend(), prefix=f"archive-test-{id(maker)}")
+        yield client, maker
+    app.dependency_overrides.pop(get_async_db, None)
+    app.dependency_overrides.pop(get_auction_api_service, None)
+    asyncio.run(engine.dispose())
+
+
+def _seed_buy_now(maker, lot_id: str, *, is_deleted: bool) -> None:
+    past = datetime(2026, 12, 1, 2, tzinfo=timezone.utc)
+
+    async def insert():
+        async with maker() as session:
+            session.add(
+                SavedLots(
+                    lot_id=lot_id,
+                    site=1,
+                    base_site="copart",
+                    vin=f"VIN{lot_id}",
+                    is_buynow=True,
+                    price_new=9500,
+                    auction_date=past,
+                    is_deleted=is_deleted,
+                )
+            )
+            await session.commit()
+
+    asyncio.run(insert())
+
+
+def test_active_buy_now_row_with_a_past_auction_date_stays_active_over_http(lookup_client):
+    client, maker = lookup_client
+    _seed_buy_now(maker, "71998106", is_deleted=False)
+
+    response = client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"site": "copart", "vin_or_lot": "71998106"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["form_get_type"] == "active"
+    assert body["is_buynow"] is True
+    assert body["price_new"] == 9500
+
+    cached = client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"site": "copart", "vin_or_lot": "71998106"},
+    )
+    assert cached.json()["form_get_type"] == "active"
+
+
+def test_deleted_buy_now_row_stays_history_over_http(lookup_client):
+    client, maker = lookup_client
+    _seed_buy_now(maker, "71998107", is_deleted=True)
+
+    response = client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"site": "copart", "vin_or_lot": "71998107"},
+    )
+    assert response.status_code == 200
+    assert response.json()["form_get_type"] == "history"
+
+
+def test_explicit_form_get_type_survives_a_round_trip():
+    past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
+    row = SavedLots(lot_id="10", site=1, is_buynow=True, auction_date=past, is_deleted=False)
+    lot = saved_lot_to_model(row)
+
+    restored = BasicHistoryLot.model_validate(lot.model_dump())
+    assert restored.form_get_type is FormGetType.ACTIVE
+    assert BasicLot.model_validate(lot.model_dump(mode="json")).form_get_type is FormGetType.ACTIVE
+
+
+def test_provider_lot_without_form_get_type_is_still_inferred_from_the_date():
+    past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
+    assert BasicLot.model_validate({"lot_id": 1, "site": 1, "auction_date": past}).form_get_type is FormGetType.HISTORY
+    assert BasicLot.model_validate({"lot_id": 1, "site": 1, "auction_date": FUTURE}).form_get_type is FormGetType.ACTIVE
 
 
 def test_active_sold_row_keeps_its_sale_result():
