@@ -90,13 +90,45 @@ def api():
     return FakeApi()
 
 
+def _replace_cache(backend, prefix: str) -> dict:
+    """Install a cache backend. ``init`` does nothing once another test has one."""
+    previous = {
+        "ready": FastAPICache._init,
+        "backend": FastAPICache._backend,
+        "prefix": FastAPICache._prefix,
+        "expire": FastAPICache._expire,
+        "coder": FastAPICache._coder,
+        "key_builder": FastAPICache._key_builder,
+        "header": FastAPICache._cache_status_header,
+        "enable": FastAPICache._enable,
+    }
+    FastAPICache.reset()
+    FastAPICache.init(backend, prefix=prefix)
+    return previous
+
+
+def _restore_cache(previous: dict) -> None:
+    FastAPICache.reset()
+    if not previous["ready"]:
+        return
+    FastAPICache.init(
+        previous["backend"],
+        prefix=previous["prefix"] or "",
+        expire=previous["expire"],
+        coder=previous["coder"],
+        key_builder=previous["key_builder"],
+        cache_status_header=previous["header"] or "X-FastAPI-Cache",
+        enable=previous["enable"],
+    )
+
+
 @pytest.fixture
 def client(api, monkeypatch):
     async def fail_redis():
         raise RuntimeError("redis disabled")
 
     monkeypatch.setattr("services.redis_client.init_redis", fail_redis)
-    FastAPICache.init(InMemoryBackend(), prefix=f"resale-test-{id(api)}")
+    previous_cache = _replace_cache(InMemoryBackend(), f"resale-test-{id(api)}")
 
     engine = create_async_engine(
         "sqlite+aiosqlite://",
@@ -120,12 +152,15 @@ def client(api, monkeypatch):
     app.dependency_overrides[get_async_db] = override_db
     app.dependency_overrides[get_user] = _user
     app.dependency_overrides[get_auction_api_service] = lambda: api
-    with TestClient(app) as test_client:
-        yield test_client, maker
-    app.dependency_overrides.pop(get_async_db, None)
-    app.dependency_overrides.pop(get_user, None)
-    app.dependency_overrides.pop(get_auction_api_service, None)
-    asyncio.run(engine.dispose())
+    try:
+        with TestClient(app) as test_client:
+            yield test_client, maker
+    finally:
+        app.dependency_overrides.pop(get_async_db, None)
+        app.dependency_overrides.pop(get_user, None)
+        app.dependency_overrides.pop(get_auction_api_service, None)
+        asyncio.run(engine.dispose())
+        _restore_cache(previous_cache)
 
 
 def _seed(maker, **extra) -> None:
