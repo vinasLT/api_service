@@ -31,6 +31,7 @@ MAX_IN_FLIGHT_PAGES = 6
 DELETE_MARK_BATCH = 40
 # The update feed rejects a date_from older than 3 days. Three calendar days
 # back is already past that limit once the API reads it as midnight.
+# date_to is exclusive midnight, so the window ends tomorrow and includes today.
 UPDATED_LOT_LOOKBACK_DAYS = 2
 DELETED_LOT_LOOKBACK_DAYS = 3
 
@@ -38,7 +39,7 @@ DELETED_LOT_LOOKBACK_DAYS = 3
 def _get_date_range(lookback_days: int, now: datetime | None = None) -> tuple[str, str]:
     current = now or datetime.now(tz=timezone.utc)
     date_from = (current - timedelta(days=lookback_days)).strftime("%Y-%m-%d")
-    date_to = current.strftime("%Y-%m-%d")
+    date_to = (current + timedelta(days=1)).strftime("%Y-%m-%d")
     return date_from, date_to
 
 
@@ -93,8 +94,6 @@ async def _mark_deleted_lots(
                     .values(
                         is_deleted=True,
                         deleted_at=deleted_at,
-                        # Keep the feed timestamp. The column's onupdate would
-                        # otherwise stamp now and hide a current-feed revive.
                         updated_at=SavedLots.updated_at,
                     )
                     .returning(SavedLots.lot_id, SavedLots.site)

@@ -17,12 +17,14 @@ import jobs.saved_lots_upsert as upsert
 from auction_api.api import Endpoint
 from auction_api.types.db_lot import DBDeleteLot, DBUpdateLot
 from auction_api.types.lot import BasicLot
+from core.time import as_utc
 from config import Permissions
 from database.db.session import get_async_db
 from database.models.saved_lots import SavedLots
 from database.models.status import Status
 from database.models.transmission import Transmission
 from dependencies.auction_api_service import get_auction_api_service
+from services.saved_lots_read import NO_FEED_UPDATE
 from main import app
 
 OLD = datetime(2026, 10, 1, tzinfo=timezone.utc)
@@ -357,6 +359,7 @@ def test_save_inserts_a_provider_lot_and_updates_an_existing_row(client, api):
     assert len(rows) == 1
     assert rows[0].is_deleted is False
     assert rows[0].vin == VIN
+    assert as_utc(rows[0].updated_at) == NO_FEED_UPDATE
 
 
 def test_save_archives_a_history_only_vehicle(client, api):

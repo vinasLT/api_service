@@ -20,6 +20,8 @@ from schemas.sale_history import SaleHistoryOut
 from services.provider_cache import cached_provider_call, sale_history_ttl
 
 _URL_FIELDS = ("link", "link_img_hd", "link_img_small", "video", "iaai_360")
+# A request-time insert has no feed timestamp. Any later feed row is newer.
+NO_FEED_UPDATE = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def site_number(site: object) -> int | None:
@@ -315,6 +317,7 @@ async def _write_archival_lot(db: AsyncSession, lot: BasicHistoryLot) -> None:
             site=int(lot.site),
             is_deleted=True,
             deleted_at=datetime.now(timezone.utc),
+            updated_at=NO_FEED_UPDATE,
         )
         _assign_body(row, lot)
         db.add(row)

@@ -17,6 +17,7 @@ from database.models.transmission import Transmission
 from request_schemas.lot import LotByIDIn, LotByVINIn
 from request_schemas.resale import ResaleMark, ResaleMarksOut, ResaleSaveIn
 from services.saved_lots_read import (
+    NO_FEED_UPDATE,
     _assign_body,
     _coerce_lots,
     find_saved_vin_or_lot,
@@ -275,6 +276,7 @@ def _new_row(lot: BasicHistoryLot, *, archived: bool) -> SavedLots:
         site=int(lot.site),
         is_deleted=archived,
         deleted_at=now if archived else None,
+        updated_at=NO_FEED_UPDATE,
     )
     _assign_body(row, lot)
     return row

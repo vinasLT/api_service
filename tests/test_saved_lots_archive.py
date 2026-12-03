@@ -17,7 +17,10 @@ from database.db.session import get_async_db
 from database.models import Base, SavedLots
 from dependencies.auction_api_service import get_auction_api_service
 from main import app
+from core.time import as_utc
 from services.saved_lots_read import (
+    NO_FEED_UPDATE,
+    apply_sale_fields,
     find_saved_lot,
     find_saved_vin_or_lot,
     sales_from_row,
@@ -227,6 +230,102 @@ def test_sale_history_insert_dedupes_and_keeps_an_active_row_active(db):
     assert active.sale_status == "Sold"
     assert active.purchase_price == 9
     assert active.sale_history_fetched_at is not None
+
+
+def test_archival_insert_uses_the_epoch_updated_at(db):
+    _, session_factory = db
+    past = datetime(2026, 12, 2, 17, tzinfo=timezone.utc)
+    _store(
+        session_factory,
+        store_archival_lots,
+        BasicHistoryLot(
+            lot_id=46632017,
+            site=2,
+            vin="YV4102PK1J1364248",
+            auction_date=past,
+            sale_status="Not sold",
+            purchase_price=3100,
+        ),
+    )
+
+    row = _rows(session_factory)[("46632017", 2)]
+    assert row.is_deleted is True
+    assert as_utc(row.updated_at) == NO_FEED_UPDATE
+
+
+def test_feed_row_rewrites_an_archival_insert(db):
+    engine, session_factory = db
+    past = datetime(2026, 12, 2, 17, tzinfo=timezone.utc)
+    _store(
+        session_factory,
+        store_archival_lots,
+        BasicHistoryLot(
+            lot_id=46632017,
+            site=2,
+            auction_date=past,
+            sale_status="Not sold",
+        ),
+    )
+    feed_at = datetime(2026, 12, 3, 7, 49, tzinfo=timezone.utc)
+    asyncio.run(
+        upsert.save_lots(
+            [
+                DBUpdateLot(
+                    lot_id=46632017,
+                    site=2,
+                    vin="YV4102PK1J1364248",
+                    auction_date=FUTURE,
+                    is_buynow=True,
+                    price_new=3850,
+                    updated_at=feed_at,
+                )
+            ],
+            engine=engine,
+        )
+    )
+
+    row = _rows(session_factory)[("46632017", 2)]
+    assert row.is_deleted is False
+    assert as_utc(row.auction_date) == FUTURE
+    assert as_utc(row.updated_at) == feed_at
+    assert saved_lot_to_model(row).form_get_type is FormGetType.ACTIVE
+
+
+def test_sale_writes_leave_updated_at_unchanged(db):
+    engine, session_factory = db
+    feed_at = datetime(2026, 12, 3, 7, 49, tzinfo=timezone.utc)
+    asyncio.run(
+        upsert.save_lots(
+            [DBUpdateLot(lot_id=12, site=1, vin="FEED", updated_at=feed_at)],
+            engine=engine,
+        )
+    )
+
+    async def apply():
+        async with session_factory() as session:
+            row = await find_saved_lot(session, 12, 1)
+            apply_sale_fields(
+                row,
+                BasicHistoryLot(
+                    lot_id=12,
+                    site=1,
+                    sale_status="Not sold",
+                    purchase_price=3100,
+                ),
+            )
+            await session.commit()
+
+    asyncio.run(apply())
+    _store(
+        session_factory,
+        store_catalog_lot,
+        BasicHistoryLot(lot_id=12, site=1, sale_count=4),
+    )
+
+    row = _rows(session_factory)[("12", 1)]
+    assert as_utc(row.updated_at) == feed_at
+    assert row.sale_count == 4
+    assert row.sale_status == "Not sold"
 
 
 def test_lot_missing_site_is_skipped(db):
