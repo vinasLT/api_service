@@ -59,6 +59,45 @@ def test_lot_lastmod_stays_stable_when_the_feed_refreshes():
     assert _lot_lastmod(sold) == deleted_at
 
 
+def test_only_a_sold_status_lands_in_the_sold_sitemap(bucket, monkeypatch):
+    import jobs.sitemap_generator as generator
+
+    monkeypatch.setattr(settings, "SITE_URL", "https://vinas.lt")
+    monkeypatch.setattr(settings, "SITEMAP_LANGUAGES", ["en"])
+    rows = [
+        _row(lot_id="1", is_deleted=False, sale_status="Sold", created_at=None, deleted_at=None),
+        _row(lot_id="2", is_deleted=True, sale_status=" SOLD ", created_at=None, deleted_at=None),
+        _row(lot_id="3", is_deleted=True, sale_status="Not sold", created_at=None, deleted_at=None),
+        _row(lot_id="4", is_deleted=True, sale_status=None, created_at=None, deleted_at=None),
+    ]
+
+    async def batches():
+        yield rows
+
+    monkeypatch.setattr(generator, "_stream_lot_batches", batches)
+    s3 = MemoryS3()
+
+    async def build():
+        uploader = generator.ChunkUploader(s3, datetime(2026, 12, 3, tzinfo=timezone.utc))
+        return await generator._build_and_upload_lot_sitemaps(uploader)
+
+    chunks, lot_count = asyncio.run(build())
+
+    def lot_ids(name: str) -> list[str]:
+        body = s3.objects[f"sitemaps/{name}"]["body"].decode()
+        return [line.split("/lot/iaai/")[1].split("/")[0] for line in body.splitlines() if "/lot/" in line]
+
+    assert lot_count == 4
+    assert sorted(chunk.name for chunk in chunks) == [
+        "sitemap-lots-en-1.xml",
+        "sitemap-lots-sold-en-1.xml",
+        "sitemap-lots-unsold-en-1.xml",
+    ]
+    assert lot_ids("sitemap-lots-en-1.xml") == ["1"]
+    assert lot_ids("sitemap-lots-sold-en-1.xml") == ["2"]
+    assert lot_ids("sitemap-lots-unsold-en-1.xml") == ["3", "4"]
+
+
 def test_lot_batches_are_ordered_by_lot_and_site():
     compiled = str(
         _lot_batch_statement().compile(compile_kwargs={"literal_binds": True})

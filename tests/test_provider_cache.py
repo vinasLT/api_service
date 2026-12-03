@@ -18,6 +18,8 @@ from request_schemas.lot import LotByIDIn, StatisticsData
 from services.http_cache import query_key_builder
 from services.provider_cache import (
     TTL_CURRENT_LOT,
+    TTL_SALE_HISTORY_SOLD,
+    TTL_SALE_HISTORY_UNSOLD,
     cached_provider_call,
     catalog_lot_ttl,
     sale_history_ttl,
@@ -129,6 +131,41 @@ def _history(lot_id=9, price=50):
             )
         ],
     )
+
+
+def test_only_a_sold_status_gets_the_sold_ttl():
+    sold_at = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    not_sold = BasicHistoryLot(
+        lot_id=1,
+        site=1,
+        sale_status="Not sold",
+        sale_date=sold_at,
+        purchase_price=5000,
+        sale_history=[SaleHistoryItem(lot_id=1, site=1, sale_status="Not sold", purchase_price=5000)],
+    )
+    from_attempts = BasicHistoryLot(
+        lot_id=2,
+        site=1,
+        sale_history=[
+            SaleHistoryItem(lot_id=2, site=1, sale_status="Sold", purchase_price=7000),
+            SaleHistoryItem(lot_id=2, site=1, sale_status="Not sold", purchase_price=4000),
+        ],
+    )
+    newest_not_sold = BasicHistoryLot(
+        lot_id=3,
+        site=1,
+        sale_history=[
+            SaleHistoryItem(lot_id=3, site=1, sale_status="Not sold", purchase_price=4000),
+            SaleHistoryItem(lot_id=3, site=1, sale_status="Sold", purchase_price=7000),
+        ],
+    )
+
+    assert sale_history_ttl(_history()) == TTL_SALE_HISTORY_SOLD
+    assert sale_history_ttl(not_sold) == TTL_SALE_HISTORY_UNSOLD
+    assert sale_history_ttl(from_attempts) == TTL_SALE_HISTORY_SOLD
+    assert sale_history_ttl(newest_not_sold) == TTL_SALE_HISTORY_UNSOLD
+    assert sale_history_ttl([not_sold, _history()]) == TTL_SALE_HISTORY_SOLD
+    assert sale_history_ttl(BasicHistoryLot(lot_id=4, site=1)) == TTL_SALE_HISTORY_UNSOLD
 
 
 def test_history_lot_names_the_auction_from_the_site_number():

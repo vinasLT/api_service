@@ -38,6 +38,12 @@ _MISSING_OBJECT_CODES = {"403", "404", "NoSuchKey", "NotFound", "AccessDenied"}
 STATIC_SITEMAP_FOLDER = "static_sitemaps/"
 STATIC_SITEMAP_SUFFIXES = (".xml", ".xml.gz")
 SITEMAP_SITES = ("copart", "iaai")
+# Chunk files are named {prefix}-{lang}-{n}.xml. The frontend's GSC report parses these names.
+LOT_SITEMAP_PREFIXES = {
+    "active": "sitemap-lots",
+    "sold": "sitemap-lots-sold",
+    "unsold": "sitemap-lots-unsold",
+}
 INDEX_NAME = "sitemap.xml"
 S3_DELETE_BATCH = 1000
 MAX_CONCURRENT_UPLOADS = 4
@@ -74,6 +80,16 @@ def lot_public_path(row: Row) -> str:
 
 def _lot_path(row: Row) -> str:
     return escape(lot_public_path(row))
+
+
+def _lot_group(row: Row) -> str:
+    """Listed lots are active. A deleted lot is sold only when its stored sale says so."""
+    if not getattr(row, "is_deleted", False):
+        return "active"
+    status = getattr(row, "sale_status", None)
+    if isinstance(status, str) and status.strip().lower() == "sold":
+        return "sold"
+    return "unsold"
 
 
 def _lot_lastmod(row: Row) -> datetime | None:
@@ -137,6 +153,7 @@ def _lot_batch_statement() -> Select:
             SavedLots.created_at,
             SavedLots.is_deleted,
             SavedLots.deleted_at,
+            SavedLots.sale_status,
             func.row_number()
             .over(
                 partition_by=(SavedLots.lot_id, base_site),
@@ -162,6 +179,7 @@ def _lot_batch_statement() -> Select:
             ranked.c.created_at,
             ranked.c.is_deleted,
             ranked.c.deleted_at,
+            ranked.c.sale_status,
         )
         .where(ranked.c.public_rank == 1)
         .order_by(ranked.c.lot_id, ranked.c.base_site)
@@ -363,9 +381,9 @@ async def _build_and_upload_lot_sitemaps(
     uploader: ChunkUploader,
 ) -> tuple[list[SitemapChunk], int]:
     languages = settings.SITEMAP_LANGUAGES
-    active_writers = {lang: SitemapChunkWriter(lang) for lang in languages}
-    sold_writers = {
-        lang: SitemapChunkWriter(lang, name_prefix="sitemap-lots-sold") for lang in languages
+    writers_by_group = {
+        group: {lang: SitemapChunkWriter(lang, name_prefix=prefix) for lang in languages}
+        for group, prefix in LOT_SITEMAP_PREFIXES.items()
     }
     site_url = escape(settings.SITE_URL.rstrip("/"))
     loc_prefixes = {
@@ -386,7 +404,7 @@ async def _build_and_upload_lot_sitemaps(
                 entry_tail += f"<lastmod>{_w3c_datetime(lastmod)}</lastmod>"
             entry_tail_bytes = f"{entry_tail}</url>\n".encode("utf-8")
 
-            writers = sold_writers if row.is_deleted else active_writers
+            writers = writers_by_group[_lot_group(row)]
             for lang, writer in writers.items():
                 finished = writer.add(loc_prefixes[lang] + entry_tail_bytes)
                 if finished is not None:
@@ -398,7 +416,7 @@ async def _build_and_upload_lot_sitemaps(
             timings.log_progress(lot_count, len(uploader.uploaded))
         waiting_since = time.perf_counter()
 
-    for writers in (active_writers, sold_writers):
+    for writers in writers_by_group.values():
         for writer in writers.values():
             finished = writer.finish()
             if finished is not None:
@@ -408,7 +426,7 @@ async def _build_and_upload_lot_sitemaps(
 
     chunks = [
         chunk
-        for writers in (active_writers, sold_writers)
+        for writers in writers_by_group.values()
         for writer in writers.values()
         for chunk in writer.chunks
     ]

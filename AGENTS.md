@@ -93,7 +93,7 @@ Full sale lists stay on `GET /sale-histories/lot-id` and `GET /sale-histories/vi
 
 `sale_count` is optional on `BasicHistoryLot`. `prepare_web_response` copies an integer from `sale_count`, `sales_count`, `sale_histories_count`, or `count`. The generated gRPC `Lot` message has no such field, so `sale_count` is dropped when the lot is converted to a proto.
 
-The sold sitemap streams every `is_deleted` row, so a history-only insert shows up there. A still-active lot stays out of that set.
+Lot sitemaps are split three ways (`LOT_SITEMAP_PREFIXES` in `jobs/sitemap_generator.py`): a row that is not deleted goes in `sitemap-lots-*`, a deleted row whose `sale_status` is `sold` goes in `sitemap-lots-sold-*`, and any other deleted row (including "Not sold" and no status) goes in `sitemap-lots-unsold-*`. A history-only insert is deleted, so it lands in one of the last two. The frontend's GSC report parses these file names. The provider cache gives the 30-day sold TTL only when `sale_status` is `sold` (or, with no top-level status, the newest `sale_history` attempt is `sold`). A "Not sold" result with a price and date gets the 6-hour TTL.
 
 ### Jobs
 

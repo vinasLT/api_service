@@ -32,12 +32,20 @@ def cache_key(endpoint: str, data: BaseModel) -> str:
     return f"prov:{endpoint}:{canonical}"
 
 
+def _is_sold_status(value: Any) -> bool:
+    return isinstance(value, str) and value.strip().lower() == "sold"
+
+
 def is_sold_history(result: Any) -> bool:
+    """Only a completed sale counts. A "Not sold" attempt still has a price and a date."""
     if isinstance(result, list):
         return any(is_sold_history(item) for item in result)
-    if getattr(result, "purchase_price", None) or getattr(result, "sale_date", None):
-        return True
-    return bool(getattr(result, "sale_history", None))
+    status = getattr(result, "sale_status", None)
+    if status is None:
+        # Same fallback as apply_sale_fields: the newest attempt stands in for the lot.
+        attempts = getattr(result, "sale_history", None) or []
+        status = getattr(attempts[0], "sale_status", None) if attempts else None
+    return _is_sold_status(status)
 
 
 def sale_history_ttl(result: Any) -> int:
