@@ -155,7 +155,7 @@ def _set_sale_status(session_factory, key: tuple[str, int], status: str) -> None
     asyncio.run(run())
 
 
-def test_sold_lot_stays_deleted_when_the_current_feed_lists_it(db):
+def test_sold_lot_is_rewritten_when_the_current_feed_lists_it(db):
     engine, session_factory = db
     key = ("7", 1)
     asyncio.run(
@@ -169,14 +169,34 @@ def test_sold_lot_stays_deleted_when_the_current_feed_lists_it(db):
     assert marked == 1
 
     later = DBUpdateLot(lot_id=7, site=1, vin="BACK", updated_at=NEW)
-    assert asyncio.run(upsert.save_lots([later], engine=engine)) == 0
-    assert asyncio.run(upsert.save_lots([later], {key: NEW}, engine=engine)) == 0
-    assert asyncio.run(upsert.save_lots([later], engine=engine, undelete=True)) == 0
+    assert asyncio.run(upsert.save_lots([later], engine=engine)) == 1
+    row = _rows(session_factory)[key]
+    assert (row.is_deleted, row.deleted_at, row.vin, row.sale_status) == (
+        False,
+        None,
+        "BACK",
+        "Sold",
+    )
 
+    _, marked = asyncio.run(lots_sync._mark_deleted_lots([deleted]))
+    assert marked == 1
+    same_age = DBUpdateLot(lot_id=7, site=1, vin="AGAIN", updated_at=NEW)
+    assert asyncio.run(upsert.save_lots([same_age], {key: NEW}, engine=engine)) == 1
+    row = _rows(session_factory)[key]
+    assert (row.is_deleted, row.deleted_at, row.vin, row.sale_status) == (
+        False,
+        None,
+        "AGAIN",
+        "Sold",
+    )
+
+    _, marked = asyncio.run(lots_sync._mark_deleted_lots([deleted]))
+    assert marked == 1
+    assert asyncio.run(upsert.save_lots([same_age], engine=engine, undelete=True)) == 0
     row = _rows(session_factory)[key]
     assert row.is_deleted is True
+    assert row.vin == "AGAIN"
     assert row.sale_status == "Sold"
-    assert row.vin == "SOLD"
 
 
 def test_undelete_restores_a_catalog_lot_without_rewriting_a_newer_body(db):

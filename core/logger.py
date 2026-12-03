@@ -1,65 +1,75 @@
 import asyncio
+import sys
 import time
-from datetime import datetime, timezone
-from loguru import logger as loguru_logger
-import json
 from contextlib import asynccontextmanager
 from functools import wraps
 from typing import Optional
 
+from loguru import logger as loguru_logger
+
 from config import settings, Environment
 
+# Bound on the logger itself; shown in the prefix, not repeated as extra fields.
+_BOUND_KEYS = frozenset({"service", "environment"})
 
-class ConsoleLogger:
-    def __init__(
-            self,
-            service_name: str,
-            environment: str = "",
-            include_extra: bool = True
-    ) -> None:
-        self.service_name = service_name
-        self.environment = environment
-        self.include_extra = include_extra
+_FORMAT = (
+    "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+    "<level>{level: <8}</level> | "
+    "<cyan>{extra[service]}</cyan> | "
+    "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - "
+    "<level>{message}</level>"
+    "{extra[_rendered]}\n{exception}"
+)
 
-    def sink(self, message) -> None:
-        record = message.record
-        doc = {
-            "@timestamp": datetime.now(timezone.utc).isoformat(),
-            "service": self.service_name,
-            "environment": self.environment,
-            "level": record["level"].name,
-            "level_value": record["level"].no,
-            "logger": record["name"],
-            "message": record["message"],
-            "module": record["module"],
-            "function": record["function"],
-            "line": record["line"],
-            "file": record["file"].path,
-            "thread": {
-                "name": record["thread"].name,
-                "id": record["thread"].id
-            },
-            "process": {
-                "name": record["process"].name,
-                "id": record["process"].id
-            },
-            "time": record["time"].isoformat()
-        }
 
-        exc = record.get("exception")
-        if exc and (exc.type or exc.value):
-            doc["exception"] = {
-                "type": exc.type.__name__ if exc.type else None,
-                "value": str(exc.value) if exc.value else None,
-                "traceback": exc.traceback or None
-            }
+def _format_value(value) -> str:
+    text = str(value)
+    if text == "" or any(char.isspace() for char in text):
+        return repr(value)
+    return text
 
-        if self.include_extra:
-            extra = record.get("extra")
-            if extra:
-                doc["extra"] = extra
 
-        print(json.dumps(doc, ensure_ascii=False), flush=True)
+def _context_fields(extra: dict):
+    fields = []
+    for key, value in extra.items():
+        if key in _BOUND_KEYS or str(key).startswith("_"):
+            continue
+        # Call sites pass stdlib-style extra={...}; loguru stores that dict under "extra".
+        if key == "extra" and isinstance(value, dict):
+            fields.extend(value.items())
+            continue
+        fields.append((key, value))
+    return fields
+
+
+def _format(record) -> str:
+    fields = _context_fields(record["extra"])
+    record["extra"]["_rendered"] = (
+        " | " + " ".join(f"{key}={_format_value(value)}" for key, value in fields)
+        if fields
+        else ""
+    )
+    return _FORMAT
+
+
+def setup_logging(service_name: str, environment: str, level: str = "INFO"):
+    loguru_logger.remove()
+    loguru_logger.add(
+        sys.stdout,
+        format=_format,
+        level=level,
+        backtrace=True,
+        diagnose=False,
+        enqueue=True,
+    )
+    return loguru_logger.bind(service=service_name, environment=environment)
+
+
+logger = setup_logging(
+    service_name=settings.APP_NAME,
+    environment="dev" if settings.ENVIRONMENT == Environment.DEVELOPMENT else "prod",
+    level="DEBUG" if settings.DEBUG else "INFO",
+)
 
 
 @asynccontextmanager
@@ -104,27 +114,3 @@ def log_async_execution_time(process_name: Optional[str] = None):
         return wrapper
 
     return decorator
-
-
-def setup_logging(
-        service_name: str,
-        environment: str,
-        level: str = "INFO",
-        include_extra: bool = True
-):
-    console_logger = ConsoleLogger(
-        service_name=service_name,
-        environment=environment,
-        include_extra=include_extra
-    )
-    loguru_logger.remove()
-    loguru_logger.add(console_logger.sink, format="{message}", level=level, backtrace=True, diagnose=True, enqueue=True)
-    return loguru_logger.bind(service=service_name, environment=environment)
-
-
-logger = setup_logging(
-    service_name=settings.APP_NAME,
-    environment="dev" if settings.ENVIRONMENT == Environment.DEVELOPMENT else "prod",
-    level="DEBUG" if settings.DEBUG else "INFO",
-    include_extra=True
-)

@@ -13,6 +13,7 @@ from auction_api.types.common import SiteEnum
 from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType
 from auction_api.utils import AuctionApiUtils
 from core.logger import logger
+from core.time import as_utc
 from database.models.saved_lots import SavedLots
 from request_schemas.lot import LotByIDIn
 from schemas.sale_history import SaleHistoryOut
@@ -147,15 +148,12 @@ def saved_lot_to_model(row: SavedLots) -> BasicHistoryLot:
         if value is not None:
             payload[name] = value
 
-    payload["form_get_type"] = (
-        FormGetType.HISTORY if row.is_deleted else FormGetType.ACTIVE
-    )
-    if row.is_deleted:
-        payload.pop("auction_date", None)
-    elif not _is_sold_status(payload.get("sale_status")):
-        for name in _ACTIVE_OMIT_FIELDS:
-            payload.pop(name, None)
+    # BasicLot compares these with an aware "now"; SQLite returns them naive.
+    for name in ("auction_date", "sale_date"):
+        if name in payload:
+            payload[name] = as_utc(payload[name])
 
+    # form_get_type is left out so BasicLot derives it from the dates.
     try:
         lot = BasicHistoryLot.model_validate(payload)
     except ValidationError:
@@ -163,9 +161,9 @@ def saved_lot_to_model(row: SavedLots) -> BasicHistoryLot:
             payload.pop(name, None)
         lot = BasicHistoryLot.model_validate(payload)
 
-    # A past auction date or a "Not sold" sale_date must not archive a row
-    # the current catalog still has.
-    lot.form_get_type = FormGetType.HISTORY if row.is_deleted else FormGetType.ACTIVE
+    if lot.form_get_type is FormGetType.ACTIVE and not _is_sold_status(lot.sale_status):
+        for name in _ACTIVE_OMIT_FIELDS:
+            setattr(lot, name, None)
     return lot
 
 

@@ -144,15 +144,14 @@ def _merge_sql(
         assignments = [*body_assignments, *clear_deleted]
         conflict_filter = ""
     elif revive:
-        # Same age as the delete event still counts. A stored "Sold" result stays archived.
-        assignments = [*body_assignments, *keep_sold_archived]
+        # Same age as the delete event still counts, including a stored "Sold" row.
+        assignments = [*body_assignments, *clear_deleted]
         conflict_filter = f"""
-WHERE {not_sold}
-  AND (
+WHERE (
     EXCLUDED.updated_at IS NULL
     OR {table}.updated_at IS NULL
     OR EXCLUDED.updated_at >= {table}.updated_at
-  )
+)
 """
     elif undelete:
         # A lot still present in the current catalog is active again, unless it
@@ -173,15 +172,12 @@ WHERE ({table}.is_deleted IS TRUE AND {not_sold})
    OR ({table}.is_deleted IS FALSE AND {newer})
 """
     else:
-        # A newer current-feed row revives a deleted lot after its delete event
-        # has left the lookback window. Sold rows stay deleted.
-        assignments = [*body_assignments, *keep_sold_archived]
+        # A newer current-feed row rewrites the lot and clears is_deleted,
+        # including after the delete event has left the lookback window and
+        # including a stored sale_status of sold.
+        assignments = [*body_assignments, *clear_deleted]
         conflict_filter = f"""
-WHERE (
-    {table}.is_deleted IS FALSE
-    OR {not_sold}
-)
-  AND {newer}
+WHERE {newer}
 """
     return f"""
 INSERT INTO {table} (
@@ -612,14 +608,12 @@ async def _save_lots_sqlite(
                         set_=update_values,
                     )
                 elif revive:
-                    update_values.update(_sqlite_keep_sold_archived())
+                    update_values["is_deleted"] = false()
+                    update_values["deleted_at"] = null()
                     statement = statement.on_conflict_do_update(
                         index_elements=[SavedLots.lot_id, SavedLots.site],
                         set_=update_values,
-                        where=and_(
-                            _sqlite_not_sold(),
-                            _sqlite_timestamp_is_not_older(statement),
-                        ),
+                        where=_sqlite_timestamp_is_not_older(statement),
                     )
                 elif undelete:
                     newer = _sqlite_timestamp_is_newer(statement)
@@ -641,14 +635,12 @@ async def _save_lots_sqlite(
                         ),
                     )
                 else:
-                    update_values.update(_sqlite_keep_sold_archived())
+                    update_values["is_deleted"] = false()
+                    update_values["deleted_at"] = null()
                     statement = statement.on_conflict_do_update(
                         index_elements=[SavedLots.lot_id, SavedLots.site],
                         set_=update_values,
-                        where=and_(
-                            or_(SavedLots.is_deleted.is_(False), _sqlite_not_sold()),
-                            _sqlite_timestamp_is_newer(statement),
-                        ),
+                        where=_sqlite_timestamp_is_newer(statement),
                     )
                 result = await session.execute(statement)
                 if result.rowcount is not None and result.rowcount > 0:

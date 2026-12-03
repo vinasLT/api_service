@@ -253,7 +253,7 @@ def test_store_failure_is_swallowed(monkeypatch):
     assert session.rolled_back is True
 
 
-def test_active_buy_now_with_a_not_sold_attempt_stays_active():
+def test_listed_buy_now_past_its_auction_date_is_history():
     past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
     history = [
         {
@@ -281,13 +281,13 @@ def test_active_buy_now_with_a_not_sold_attempt_stays_active():
 
     lot = saved_lot_to_model(row)
 
-    assert lot.form_get_type is FormGetType.ACTIVE
+    assert lot.form_get_type is FormGetType.HISTORY
     assert lot.is_buynow is True
     assert lot.price_new == 8200
     assert lot.auction_date == past
-    assert lot.sale_status is None
-    assert lot.sale_date is None
-    assert lot.purchase_price is None
+    assert lot.sale_status == "Not sold"
+    assert lot.sale_date == past
+    assert lot.purchase_price == 5000
     sales = sales_from_row(row)
     assert [(sale.status, sale.final_bid) for sale in sales] == [("Not sold", 5000)]
 
@@ -330,9 +330,7 @@ def lookup_client(monkeypatch):
     asyncio.run(engine.dispose())
 
 
-def _seed_buy_now(maker, lot_id: str, *, is_deleted: bool) -> None:
-    past = datetime(2026, 12, 1, 2, tzinfo=timezone.utc)
-
+def _seed_buy_now(maker, lot_id: str, *, is_deleted: bool, auction_date: datetime) -> None:
     async def insert():
         async with maker() as session:
             session.add(
@@ -343,7 +341,7 @@ def _seed_buy_now(maker, lot_id: str, *, is_deleted: bool) -> None:
                     vin=f"VIN{lot_id}",
                     is_buynow=True,
                     price_new=9500,
-                    auction_date=past,
+                    auction_date=auction_date,
                     is_deleted=is_deleted,
                 )
             )
@@ -352,9 +350,10 @@ def _seed_buy_now(maker, lot_id: str, *, is_deleted: bool) -> None:
     asyncio.run(insert())
 
 
-def test_active_buy_now_row_with_a_past_auction_date_stays_active_over_http(lookup_client):
+def test_listed_row_past_its_auction_date_is_history_over_http(lookup_client):
     client, maker = lookup_client
-    _seed_buy_now(maker, "71998106", is_deleted=False)
+    past = datetime(2026, 12, 1, 2, tzinfo=timezone.utc)
+    _seed_buy_now(maker, "71998106", is_deleted=False, auction_date=past)
 
     response = client.get(
         "/public/v1/lot/current/vin-or-lot-id",
@@ -362,37 +361,62 @@ def test_active_buy_now_row_with_a_past_auction_date_stays_active_over_http(look
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["form_get_type"] == "active"
+    assert body["form_get_type"] == "history"
     assert body["is_buynow"] is True
     assert body["price_new"] == 9500
+    assert body["auction_date"].startswith("2026-12-01T02:00:00")
 
     cached = client.get(
         "/public/v1/lot/current/vin-or-lot-id",
         params={"site": "copart", "vin_or_lot": "71998106"},
     )
-    assert cached.json()["form_get_type"] == "active"
+    assert cached.json()["form_get_type"] == "history"
 
 
-def test_deleted_buy_now_row_stays_history_over_http(lookup_client):
+def test_deleted_row_with_a_future_auction_date_is_active_over_http(lookup_client):
     client, maker = lookup_client
-    _seed_buy_now(maker, "71998107", is_deleted=True)
+    _seed_buy_now(maker, "71998107", is_deleted=True, auction_date=FUTURE)
 
     response = client.get(
         "/public/v1/lot/current/vin-or-lot-id",
         params={"site": "copart", "vin_or_lot": "71998107"},
     )
     assert response.status_code == 200
-    assert response.json()["form_get_type"] == "history"
+    assert response.json()["form_get_type"] == "active"
+
+    cached = client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"site": "copart", "vin_or_lot": "71998107"},
+    )
+    assert cached.json()["form_get_type"] == "active"
 
 
-def test_explicit_form_get_type_survives_a_round_trip():
+def test_derived_form_get_type_survives_a_round_trip():
     past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
-    row = SavedLots(lot_id="10", site=1, is_buynow=True, auction_date=past, is_deleted=False)
+    for auction_date, expected in ((FUTURE, FormGetType.ACTIVE), (past, FormGetType.HISTORY)):
+        row = SavedLots(lot_id="10", site=1, auction_date=auction_date, is_deleted=False)
+        lot = saved_lot_to_model(row)
+        assert lot.form_get_type is expected
+
+        restored = BasicHistoryLot.model_validate(lot.model_dump())
+        assert restored.form_get_type is expected
+        assert BasicLot.model_validate(lot.model_dump(mode="json")).form_get_type is expected
+
+
+def test_naive_sqlite_dates_are_read_as_utc():
+    naive_future = FUTURE.replace(tzinfo=None)
+    row = SavedLots(lot_id="11", site=1, auction_date=naive_future)
+
     lot = saved_lot_to_model(row)
 
-    restored = BasicHistoryLot.model_validate(lot.model_dump())
-    assert restored.form_get_type is FormGetType.ACTIVE
-    assert BasicLot.model_validate(lot.model_dump(mode="json")).form_get_type is FormGetType.ACTIVE
+    assert lot.form_get_type is FormGetType.ACTIVE
+    assert lot.auction_date == FUTURE
+
+
+def test_row_without_dates_is_history():
+    lot = saved_lot_to_model(SavedLots(lot_id="12", site=1, is_deleted=False))
+
+    assert lot.form_get_type is FormGetType.HISTORY
 
 
 def test_provider_lot_without_form_get_type_is_still_inferred_from_the_date():
@@ -406,7 +430,7 @@ def test_active_sold_row_keeps_its_sale_result():
     row = SavedLots(
         lot_id="8",
         site=1,
-        auction_date=past,
+        auction_date=FUTURE,
         is_deleted=False,
         sale_status="Sold",
         sale_date=past,
@@ -421,25 +445,44 @@ def test_active_sold_row_keeps_its_sale_result():
     assert lot.purchase_price == 5000
 
 
-def test_deleted_row_stays_history_with_its_sale_result():
+def test_active_row_hides_a_not_sold_attempt():
     past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
     row = SavedLots(
-        lot_id="9",
+        lot_id="13",
         site=1,
-        auction_date=past,
+        auction_date=FUTURE,
         is_deleted=True,
-        sale_status="Sold",
+        sale_status="Not sold",
         sale_date=past,
         purchase_price=5000,
     )
 
     lot = saved_lot_to_model(row)
 
-    assert lot.form_get_type is FormGetType.HISTORY
-    assert lot.auction_date is None
-    assert lot.sale_status == "Sold"
-    assert lot.sale_date == past
-    assert lot.purchase_price == 5000
+    assert lot.form_get_type is FormGetType.ACTIVE
+    assert (lot.sale_status, lot.sale_date, lot.purchase_price) == (None, None, None)
+
+
+def test_past_auction_date_is_history_with_its_sale_result():
+    past = datetime(2026, 11, 23, 19, 16, tzinfo=timezone.utc)
+    for is_deleted in (True, False):
+        row = SavedLots(
+            lot_id="9",
+            site=1,
+            auction_date=past,
+            is_deleted=is_deleted,
+            sale_status="Sold",
+            sale_date=past,
+            purchase_price=5000,
+        )
+
+        lot = saved_lot_to_model(row)
+
+        assert lot.form_get_type is FormGetType.HISTORY
+        assert lot.auction_date == past
+        assert lot.sale_status == "Sold"
+        assert lot.sale_date == past
+        assert lot.purchase_price == 5000
 
 
 def test_site_all_row_matches_its_base_site(db):
