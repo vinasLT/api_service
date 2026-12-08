@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from rfc9457 import NotFoundProblem
+from rfc9457 import BadRequestProblem, NotFoundProblem
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -469,7 +469,7 @@ def test_current_lookup_site_all_reaches_the_provider(client):
     assert calls == ["cars/lot-id/web"]
 
 
-def test_current_lookup_uses_the_saved_lot(client):
+def test_current_lookup_prefers_the_provider_over_the_saved_lot(client):
     test_client, calls, maker = client
 
     async def seed():
@@ -484,8 +484,55 @@ def test_current_lookup_uses_the_saved_lot(client):
     )
 
     assert response.status_code == 200
+    assert response.json()["vin"] != "SAVED"
+    assert calls == ["cars/lot-id/web"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [BadRequestProblem(detail="Request to API Failed"), NotFoundProblem("Lot not found")],
+)
+def test_current_lookup_falls_back_to_the_saved_lot(client, error):
+    test_client, calls, maker = client
+
+    class FailingStub(AuctionApiClient):
+        async def request_with_schema(self, schema, data):
+            calls.append(schema.endpoint.value)
+            raise error
+
+    async def seed():
+        async with maker() as session:
+            session.add(SavedLots(lot_id="9", site=1, vin="SAVED", is_deleted=False))
+            await session.commit()
+
+    asyncio.run(seed())
+    app.dependency_overrides[get_auction_api_service] = lambda: FailingStub()
+    response = test_client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"vin_or_lot": "9", "site": "1"},
+    )
+
+    assert response.status_code == 200
     assert response.json()["vin"] == "SAVED"
-    assert calls == []
+    assert calls == ["cars/lot-id/web"]
+
+
+def test_current_lookup_keeps_the_provider_error_without_a_saved_lot(client):
+    test_client, calls, _maker = client
+
+    class FailingStub(AuctionApiClient):
+        async def request_with_schema(self, schema, data):
+            calls.append(schema.endpoint.value)
+            raise BadRequestProblem(detail="Request to API Failed")
+
+    app.dependency_overrides[get_auction_api_service] = lambda: FailingStub()
+    response = test_client.get(
+        "/public/v1/lot/current/vin-or-lot-id",
+        params={"vin_or_lot": "9", "site": "1"},
+    )
+
+    assert response.status_code == 400
+    assert calls == ["cars/lot-id/web"]
 
 
 def test_history_site_all_uses_the_saved_row(client):

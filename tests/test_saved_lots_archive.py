@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
+from rfc9457 import BadRequestProblem
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -393,7 +394,7 @@ def test_listed_buy_now_past_its_auction_date_is_history():
 
 class _NoProviderApi:
     async def request_with_schema(self, schema, data):
-        raise AssertionError(f"catalog hit must not call {schema.endpoint.value}")
+        raise BadRequestProblem(detail="Request to API Failed")
 
 
 @pytest.fixture

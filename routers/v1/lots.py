@@ -14,7 +14,7 @@ from dependencies.auction_api_service import get_auction_api_service
 from request_schemas.lot import LotByIDIn, CurrentBidOut
 from schemas.vin_or_lot import VinOrLotIn
 from services.http_cache import query_key_builder
-from services.saved_lots_read import find_saved_vin_or_lot, saved_lot_to_model, store_catalog_lot
+from services.saved_lots_read import find_saved_vin_or_lot, saved_lot_to_model
 from services.transform_slugs import transform_slugs
 
 cars_router = APIRouter()
@@ -29,14 +29,16 @@ async def get_by_lot_id_or_vin(
 ):
     logger.debug('New request to get lot by vin or lot', extra={'data': data.model_dump(mode='json')})
 
-    rows = await find_saved_vin_or_lot(db, data.site, data.vin_or_lot)
-    if rows:
-        lots = [saved_lot_to_model(row) for row in rows]
-        return lots[0] if len(lots) == 1 else lots
+    try:
+        return await get_lot_vin_or_lot_id(api, data.site, data.vin_or_lot)
+    except Exception as error:
+        provider_error = error
 
-    result = await get_lot_vin_or_lot_id(api, data.site, data.vin_or_lot)
-    await store_catalog_lot(db, result)
-    return result
+    rows = await find_saved_vin_or_lot(db, data.site, data.vin_or_lot)
+    if not rows:
+        raise provider_error
+    lots = [saved_lot_to_model(row) for row in rows]
+    return lots[0] if len(lots) == 1 else lots
 
 @cars_router.get("/current-bid", response_model=CurrentBidOut, description='Get current bid for lot by its lot_id')
 @cache(expire=60*5, key_builder=query_key_builder)
