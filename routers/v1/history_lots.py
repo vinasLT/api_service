@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query
+from fastapi_cache.decorator import cache
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auction_api.api import AuctionApiClient
@@ -8,6 +9,7 @@ from core.logger import logger
 from database.db.session import get_async_db
 from dependencies.auction_api_service import get_auction_api_service
 from request_schemas.lot import LotByIDIn, LotByVINIn
+from services.http_cache import query_key_builder
 from services.provider_cache import (
     TTL_HISTORY_CARS_LISTING,
     cached_provider_call,
@@ -25,12 +27,18 @@ from services.transform_slugs import transform_slugs
 
 history_cars_router = APIRouter()
 HISTORY_PAGE_SIZE_CAP = 25
+HISTORY_VIN_CACHE_SECONDS = 60 * 60
 
 
 @history_cars_router.get(
     "/vin",
     response_model=BasicHistoryLot | list[BasicHistoryLot],
     description="Get history lot by vin",
+)
+@cache(
+    expire=HISTORY_VIN_CACHE_SECONDS,
+    namespace="history-vin",
+    key_builder=query_key_builder,
 )
 async def get_history_by_vin(
     data: LotByVINIn = Query(...),

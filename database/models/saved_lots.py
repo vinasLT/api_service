@@ -17,6 +17,8 @@ class SavedLots(Base):
             postgresql_where=text("purchased_for_resale IS TRUE"),
             sqlite_where=text("purchased_for_resale = 1"),
         ),
+        # Lookups filter upper(vin). The plain vin index cannot serve that.
+        Index("ix_saved_lots_vin_upper", text("upper(vin)")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
