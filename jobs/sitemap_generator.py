@@ -13,12 +13,13 @@ from xml.sax.saxutils import escape
 
 import boto3
 from botocore.exceptions import ClientError
-from sqlalchemy import Row, Select, case, func, select
+from sqlalchemy import Row, Select, case, func, or_, select
 
 from config import settings
 from core.logger import logger
 from core.time import as_utc
 from database.db.session import AsyncSessionLocal
+from database.models.hidden_vins import HiddenVin
 from database.models.saved_lots import SavedLots
 from jobs.common import has_saved_lots, run_job
 
@@ -165,7 +166,13 @@ def _lot_batch_statement() -> Select:
             )
             .label("public_rank"),
         )
-        .where(base_site.in_(SITEMAP_SITES))
+        .where(
+            base_site.in_(SITEMAP_SITES),
+            or_(
+                SavedLots.vin.is_(None),
+                func.upper(func.trim(SavedLots.vin)).notin_(select(HiddenVin.vin)),
+            ),
+        )
         .subquery()
     )
     return (

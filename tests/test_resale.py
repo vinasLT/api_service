@@ -20,6 +20,7 @@ from auction_api.types.lot import BasicLot
 from core.time import as_utc
 from config import Permissions
 from database.db.session import get_async_db
+from database.models.hidden_vins import HiddenVin
 from database.models.saved_lots import SavedLots
 from database.models.status import Status
 from database.models.transmission import Transmission
@@ -141,6 +142,7 @@ def client(api, monkeypatch):
     async def prepare():
         async with engine.begin() as connection:
             await connection.run_sync(SavedLots.__table__.create)
+            await connection.run_sync(HiddenVin.__table__.create)
             await connection.run_sync(Status.__table__.create)
             await connection.run_sync(Transmission.__table__.create)
 

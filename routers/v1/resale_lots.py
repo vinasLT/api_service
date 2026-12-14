@@ -1,14 +1,16 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
-from fastapi_cache.decorator import cache
 from sqlalchemy.ext.asyncio import AsyncSession
+from AuthTools.models.user import HeaderUser
 
 from auction_api.types.lot import BasicHistoryLot
 from auction_api.types.search import BasicManyCurrentLots
 from database.db.session import get_async_db
+from dependencies.hidden_viewer import is_hidden_moderator, optional_viewer
 from request_schemas.resale import ResaleMarksOut
-from services.http_cache import query_key_builder
+from services.hidden_vins import apply_visibility
+from services.http_cache import cache_public
 from services.resale import get_public_resale_lot, list_resale_marks, list_resale_page
 
 resale_lots_router = APIRouter()
@@ -19,7 +21,7 @@ resale_lots_router = APIRouter()
     response_model=BasicManyCurrentLots | ResaleMarksOut,
     description="Vehicles Vinas purchased for direct sale",
 )
-@cache(expire=60, namespace="resale", key_builder=query_key_builder)
+@cache_public(expire=60, namespace="resale")
 async def list_public_resale(
     q: str | None = None,
     site: str | None = None,
@@ -38,10 +40,12 @@ async def list_public_resale(
     size: int = Query(30, ge=1, le=100),
     marks: bool = False,
     db: AsyncSession = Depends(get_async_db),
+    viewer: HeaderUser | None = Depends(optional_viewer),
 ):
+    moderator = is_hidden_moderator(viewer)
     if marks:
-        return await list_resale_marks(db)
-    return await list_resale_page(
+        return await list_resale_marks(db, moderator=moderator)
+    found = await list_resale_page(
         db,
         q=q,
         site=site,
@@ -59,6 +63,7 @@ async def list_public_resale(
         auction_date_from=auction_date_from,
         auction_date_to=auction_date_to,
     )
+    return await apply_visibility(db, found, moderator=moderator)
 
 
 @resale_lots_router.get(
@@ -66,10 +71,12 @@ async def list_public_resale(
     response_model=BasicHistoryLot,
     description="One vehicle Vinas purchased for direct sale",
 )
-@cache(expire=60, namespace="resale", key_builder=query_key_builder)
+@cache_public(expire=60, namespace="resale")
 async def get_public_resale(
     vin_or_lot: str,
     site: str | None = None,
     db: AsyncSession = Depends(get_async_db),
+    viewer: HeaderUser | None = Depends(optional_viewer),
 ):
-    return await get_public_resale_lot(db, site=site, vin_or_lot=vin_or_lot)
+    lot = await get_public_resale_lot(db, site=site, vin_or_lot=vin_or_lot)
+    return await apply_visibility(db, lot, moderator=is_hidden_moderator(viewer))

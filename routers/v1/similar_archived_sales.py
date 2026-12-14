@@ -1,12 +1,17 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from AuthTools.models.user import HeaderUser
 
 from auction_api.api import AuctionApiClient
 from auction_api.types.search import BasicManyHistoryLot, HistorySearchParams
 from core.logger import logger
+from database.db.session import get_async_db
 from dependencies.auction_api_service import get_auction_api_service
+from dependencies.hidden_viewer import is_hidden_moderator, optional_viewer
 from request_schemas.lot import GetAveragedPriceIn, StatisticsData, StatItem
 from schemas.similar_archived_sales import SimilarArchivedSalesPricesOut
 from schemas.similar_history_lots import SimilarHistoryLots
+from services.hidden_vins import apply_visibility
 from services.provider_cache import TTL_HISTORY_CARS_SIMILAR, cached_provider_call
 
 similar_sales_router = APIRouter()
@@ -73,10 +78,13 @@ async def _similar_history(api: AuctionApiClient, data: SimilarHistoryLots) -> B
 @similar_sales_router.get("", response_model=BasicManyHistoryLot)
 async def get_similar_sales(
     data: SimilarHistoryLots = Query(...),
+    db: AsyncSession = Depends(get_async_db),
     api: AuctionApiClient = Depends(get_auction_api_service),
+    viewer: HeaderUser | None = Depends(optional_viewer),
 ):
     logger.debug("New request to get many history lots", extra={"data": data.model_dump()})
-    return await _similar_history(api, data)
+    found = await _similar_history(api, data)
+    return await apply_visibility(db, found, moderator=is_hidden_moderator(viewer))
 
 
 @similar_sales_router.get("/prices", response_model=SimilarArchivedSalesPricesOut)

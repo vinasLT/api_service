@@ -10,6 +10,7 @@ from fastapi_problem.handler import add_exception_handler, new_exception_handler
 from config import settings
 from core.logger import logger
 from routers.health import health_router
+from routers.v1.admin_hidden_vins import admin_hidden_vehicles_router
 from routers.v1.admin_jobs import admin_jobs_router
 from routers.v1.admin_provider_usage import admin_provider_usage_router
 from routers.v1.admin_resale import admin_resale_router
@@ -79,6 +80,11 @@ app.include_router(public_v1_router)
 admin_v1_router = APIRouter(prefix="/admin/v1")
 admin_v1_router.include_router(admin_jobs_router, prefix="/jobs", tags=["Admin Jobs"])
 admin_v1_router.include_router(admin_resale_router, prefix="/resale", tags=["Admin Resale"])
+admin_v1_router.include_router(
+    admin_hidden_vehicles_router,
+    prefix="/hidden-vehicles",
+    tags=["Admin Hidden Vehicles"],
+)
 admin_v1_router.include_router(
     admin_provider_usage_router, prefix="/provider-usage", tags=["Provider Usage"]
 )

@@ -11,6 +11,7 @@ from auction_api.api import AuctionApiClient, Endpoint
 from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType, SaleHistoryItem
 from auction_api.types.search import BasicManyHistoryLot
 from database.db.session import get_async_db
+from database.models.hidden_vins import HiddenVin
 from database.models.saved_lots import SavedLots
 from dependencies.auction_api_service import get_auction_api_service
 from main import app
@@ -360,6 +361,7 @@ def client(fake_redis):
     async def prepare():
         async with engine.begin() as connection:
             await connection.run_sync(SavedLots.__table__.create)
+            await connection.run_sync(HiddenVin.__table__.create)
 
     asyncio.run(prepare())
     maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)

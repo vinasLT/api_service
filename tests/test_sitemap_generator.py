@@ -6,7 +6,7 @@ from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from config import settings
-from database.models import Base, SavedLots
+from database.models import Base, HiddenVin, SavedLots
 from jobs.sitemap_generator import (
     SitemapChunkWriter,
     _lot_batch_statement,
@@ -165,6 +165,56 @@ def test_sitemap_keeps_the_auction_row_and_a_lone_catalog_copy(tmp_path):
             ("51829456", "GMC"),
             ("77", "Newer"),
         }
+    finally:
+        asyncio.run(engine.dispose())
+
+
+def test_sitemap_skips_a_hidden_vin(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'hidden.sqlite'}")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+    async def run():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with session_factory() as session:
+            session.add_all(
+                [
+                    SavedLots(
+                        lot_id="10",
+                        site=1,
+                        base_site="copart",
+                        vin="1HGCM82633A004352",
+                        make="Honda",
+                        is_deleted=False,
+                    ),
+                    SavedLots(
+                        lot_id="11",
+                        site=2,
+                        base_site="iaai",
+                        vin="1HGCM82633A004352",
+                        make="Honda",
+                        is_deleted=True,
+                    ),
+                    SavedLots(
+                        lot_id="12",
+                        site=1,
+                        base_site="copart",
+                        vin="2HGCM82633A004353",
+                        make="Toyota",
+                        is_deleted=False,
+                    ),
+                    HiddenVin(
+                        vin="1HGCM82633A004352",
+                        hidden_at=datetime.now(timezone.utc),
+                    ),
+                ]
+            )
+            await session.commit()
+            result = await session.stream(_lot_batch_statement())
+            return {row.lot_id async for row in result}
+
+    try:
+        assert asyncio.run(run()) == {"12"}
     finally:
         asyncio.run(engine.dispose())
 

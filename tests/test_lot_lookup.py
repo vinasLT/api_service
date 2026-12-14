@@ -15,6 +15,7 @@ from auction_api.types.lot import BasicHistoryLot, BasicLot
 from auction_api.types.search import CurrentSearchParams
 from auction_api.utils import get_lot_vin_or_lot_id
 from basic_api.base_client import provider_params
+from database.models.hidden_vins import HiddenVin
 from database.models.saved_lots import SavedLots
 from request_schemas.lot import LotByIDIn
 from services.saved_lots_read import find_saved_lots_by_vin
@@ -194,6 +195,7 @@ def _session_factory():
     async def prepare():
         async with engine.begin() as connection:
             await connection.run_sync(SavedLots.__table__.create)
+            await connection.run_sync(HiddenVin.__table__.create)
 
     asyncio.run(prepare())
     return engine, maker

@@ -16,6 +16,7 @@ from database.models.status import Status
 from database.models.transmission import Transmission
 from request_schemas.lot import LotByIDIn, LotByVINIn
 from request_schemas.resale import ResaleMark, ResaleMarksOut, ResaleSaveIn
+from services.hidden_vins import canonical_vin, hidden_vin_set
 from services.saved_lots_read import (
     NO_FEED_UPDATE,
     _assign_body,
@@ -175,15 +176,19 @@ def _mark_site(row: SavedLots) -> str:
     return converted if converted in {"copart", "iaai"} else name or converted
 
 
-async def list_resale_marks(db: AsyncSession) -> ResaleMarksOut:
+async def list_resale_marks(db: AsyncSession, *, moderator: bool = False) -> ResaleMarksOut:
     result = await db.execute(
         select(SavedLots)
         .where(SavedLots.purchased_for_resale.is_(True))
         .order_by(SavedLots.id.asc())
     )
+    rows = list(result.scalars().all())
+    hidden = set() if moderator else await hidden_vin_set(db, [row.vin for row in rows])
     marks = []
-    for row in result.scalars().all():
+    for row in rows:
         if not str(row.lot_id).isdigit():
+            continue
+        if not moderator and canonical_vin(row.vin) in hidden:
             continue
         marks.append(
             ResaleMark(

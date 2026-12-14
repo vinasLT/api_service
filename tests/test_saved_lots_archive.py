@@ -15,7 +15,7 @@ from auction_api.api import AuctionApiClient
 from auction_api.types.db_lot import DBUpdateLot
 from auction_api.types.lot import BasicHistoryLot, BasicLot, FormGetType, SaleHistoryItem
 from database.db.session import get_async_db
-from database.models import Base, SavedLots
+from database.models import Base, HiddenVin, SavedLots
 from dependencies.auction_api_service import get_auction_api_service
 from main import app
 from core.time import as_utc
@@ -412,6 +412,7 @@ def lookup_client(monkeypatch):
     async def prepare():
         async with engine.begin() as connection:
             await connection.run_sync(SavedLots.__table__.create)
+            await connection.run_sync(HiddenVin.__table__.create)
 
     asyncio.run(prepare())
     maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -425,6 +426,7 @@ def lookup_client(monkeypatch):
     with TestClient(app) as client:
         FastAPICache.init(InMemoryBackend(), prefix=f"archive-test-{id(maker)}")
         yield client, maker
+    FastAPICache.reset()
     app.dependency_overrides.pop(get_async_db, None)
     app.dependency_overrides.pop(get_auction_api_service, None)
     asyncio.run(engine.dispose())

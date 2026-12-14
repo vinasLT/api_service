@@ -86,6 +86,8 @@ class BasicLot(BaseModel):
     purchased_for_resale: bool = False
     resale_price: Optional[int] = None
     resale_description: Optional[str] = None
+    # Set only for a moderator looking at a VIN an admin has hidden.
+    hidden_by_admin: bool = False
     form_get_type: FormGetType = Field(default=FormGetType.HISTORY)
     form_get_type_explicit: bool = Field(default=False, exclude=True)
 
@@ -109,6 +111,8 @@ class BasicLot(BaseModel):
                 payload.pop("sale_count", None)
             if not payload.get("resale_description"):
                 payload.pop("resale_description", None)
+            if not payload.get("hidden_by_admin"):
+                payload.pop("hidden_by_admin", None)
         return payload
 
     @model_validator(mode='after')

@@ -13,6 +13,7 @@ from config import settings
 from core.logger import logger
 from database.db.session import AsyncSessionLocal
 from rpc_server.cache import RedisCache, CacheKeyBuilder
+from services.hidden_vins import apply_visibility, assert_lot_visible
 from services.provider_cache import (
     TTL_HISTORY_CARS_SIMILAR,
     _serialize,
@@ -264,9 +265,8 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             row = await find_saved_lot(db, request.lot_id, request.site or None)
             if row is not None:
                 row = await ensure_sale_history(db, self.api, row)
-                return self._process_lot_response(
-                    saved_lot_to_model(row), lot_pb2.GetLotResponse
-                )
+                lot = await apply_visibility(db, saved_lot_to_model(row), moderator=False)
+                return self._process_lot_response(lot, lot_pb2.GetLotResponse)
 
         site_enum = self._parse_site_enum(request.site)
         lot = await get_lot_vin_or_lot_id(self.api, site_enum, str(request.lot_id))
@@ -276,10 +276,20 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             return lot_pb2.GetLotResponse()
 
         await self._store_provider_lot(lot, store_catalog_lot)
+        async with AsyncSessionLocal() as db:
+            lot = await apply_visibility(db, lot, moderator=False)
         return self._process_lot_response(lot, lot_pb2.GetLotResponse)
 
     @handle_grpc_errors('GetCurrentBid')
     async def GetCurrentBid(self, request: lot_pb2.GetCurrentBidRequest, context):
+        async with AsyncSessionLocal() as db:
+            await assert_lot_visible(
+                db,
+                self.api,
+                request.lot_id,
+                request.site or None,
+                moderator=False,
+            )
         cache_key = CacheKeyBuilder.current_bid(request.lot_id, request.site)
         data = self._create_lot_by_id_data(request.lot_id, request.site)
 
@@ -309,6 +319,7 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             if rows:
                 lots = [saved_lot_to_model(row) for row in rows]
                 payload = lots[0] if len(lots) == 1 else lots
+                payload = await apply_visibility(db, payload, moderator=False)
                 return self._process_lot_response(payload, lot_pb2.GetLotByVinOrLotResponse)
 
         site_enum = self._parse_site_enum(request.site)
@@ -319,6 +330,8 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             return lot_pb2.GetLotByVinOrLotResponse()
 
         await self._store_provider_lot(lot, store_catalog_lot)
+        async with AsyncSessionLocal() as db:
+            lot = await apply_visibility(db, lot, moderator=False)
         return self._process_lot_response(lot, lot_pb2.GetLotByVinOrLotResponse)
 
     @handle_grpc_errors('GetSaleHistory')
@@ -341,6 +354,9 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         if not lot:
             self._set_not_found_error(context)
             return lot_pb2.GetSaleHistoryResponse()
+
+        async with AsyncSessionLocal() as db:
+            await apply_visibility(db, lot, moderator=False)
 
         return lot_pb2.GetSaleHistoryResponse(lot=[self._convert_to_lot_proto(lot)])
 
@@ -370,6 +386,8 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
 
         cached_lots = await self.cache_manager.get_cached_data(cache_key)
         if cached_lots:
+            async with AsyncSessionLocal() as db:
+                await apply_visibility(db, cached_lots, moderator=False)
             return self.transform_lots_to_proto(cached_lots)
 
         lots = await self.api.request_with_schema(
@@ -377,6 +395,8 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
             CurrentSearchParams(**data, seller_type=SellerTypeEnum.INSURANCE)
         )
 
+        async with AsyncSessionLocal() as db:
+            await apply_visibility(db, lots, moderator=False)
         lots_data = lots.model_dump(mode='json', exclude_none=True)
         await self.cache_manager.set_cache_data(cache_key, lots_data, self.TTL_CURRENT_LOTS)
 
