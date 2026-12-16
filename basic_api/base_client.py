@@ -23,6 +23,15 @@ _OMIT_SITE_ENDPOINTS = {
     "cars/current-bid",
     "sale-histories/lot-id",
 }
+# Bulk catalog feeds are job-only. A forbidden or empty response is a feed
+# failure, not a missing lot. Public lookups stay NotFoundProblem on any
+# non-200 so the saved-lot fallback still runs.
+_DB_FEED_PREFIX = "db/"
+_PROVIDER_ERROR_PREVIEW = 200
+
+
+def _provider_error_preview(response: httpx.Response) -> str:
+    return " ".join(response.text.split())[:_PROVIDER_ERROR_PREVIEW]
 
 
 def provider_params(schema: "EndpointSchema", data: BaseModel) -> dict:
@@ -109,6 +118,11 @@ class BaseClient(ABC):
                     'response': response_data if response_data is not None else response.text
                 }
             })
+            if endpoint.startswith(_DB_FEED_PREFIX):
+                raise RuntimeError(
+                    f"Provider {endpoint} failed with status {response.status_code}: "
+                    f"{_provider_error_preview(response)}"
+                )
             raise NotFoundProblem('Lot not found')
 
         if response_data is None:

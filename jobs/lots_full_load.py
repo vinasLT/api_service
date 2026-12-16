@@ -53,8 +53,9 @@ async def _fetch_all_lot_page(
                 data, page_count = await _request_all_lot_page(client, api, page)
         except Exception as exc:
             if attempt == FETCH_ATTEMPTS:
+                detail = " ".join(str(exc).split())
                 raise RuntimeError(
-                    f"All-lot page {page} failed after {FETCH_ATTEMPTS} attempts"
+                    f"All-lot page {page} failed after {FETCH_ATTEMPTS} attempts: {detail}"
                 ) from exc
             logger.warning(
                 "All-lot page {} attempt {}/{} failed after {:.1f}s: {!r}; retrying",

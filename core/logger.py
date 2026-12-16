@@ -82,8 +82,11 @@ async def async_timer(process_name: str):
         end_time = time.perf_counter()
         execution_time = end_time - start_time
 
+        # Keyword fields make loguru format the message again, so braces in
+        # the provider body must be escaped or the original error is lost.
+        detail = str(e).replace("{", "{{").replace("}", "}}")
         logger.error(
-            f"{process_name} failed after {execution_time:.3f} sec: {str(e)}",
+            f"{process_name} failed after {execution_time:.3f} sec: {detail}",
             execution_time=execution_time,
             process_name=process_name,
             error_type=type(e).__name__,
