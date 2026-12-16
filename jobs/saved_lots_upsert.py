@@ -4,7 +4,11 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
-from asyncpg.exceptions import DeadlockDetectedError, LockNotAvailableError
+from asyncpg.exceptions import (
+    DeadlockDetectedError,
+    LockNotAvailableError,
+    QueryCanceledError,
+)
 from pydantic import HttpUrl
 from sqlalchemy import (
     JSON,
@@ -201,6 +205,7 @@ _MERGE_SQL = _merge_sql(replace=False)
 _MERGE_REPLACE_SQL = _merge_sql(replace=True)
 _MERGE_REVIVE_SQL = _merge_sql(replace=False, revive=True)
 _MERGE_UNDELETE_SQL = _merge_sql(replace=False, undelete=True)
+_SAVE_RETRY_ERRORS = (LockNotAvailableError, DeadlockDetectedError, QueryCanceledError)
 
 
 def _command_count(status: str) -> int:
@@ -437,6 +442,34 @@ async def _copy_merge(
         return _command_count(status)
 
 
+async def _copy_merge_retrying(
+    engine: AsyncEngine,
+    records: list[tuple[Any, ...]],
+    replace: bool,
+    revive: bool = False,
+    undelete: bool = False,
+) -> int:
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            return await _copy_merge(engine, records, replace, revive, undelete)
+        except _SAVE_RETRY_ERRORS as exc:
+            if attempt == SAVE_ATTEMPTS:
+                raise
+            logger.warning(
+                "Lot save attempt {}/{} hit {}; retrying",
+                attempt,
+                SAVE_ATTEMPTS,
+                type(exc).__name__,
+            )
+            try:
+                await terminate_stale_save_sessions(engine)
+            except Exception:
+                logger.exception("Could not inspect sessions locking saved_lots")
+            await asyncio.sleep(SAVE_RETRY_DELAY_SECONDS * attempt)
+
+
 _SAVED_LOTS_WRITERS_SQL = text(f"""
 WITH writers AS (
     SELECT DISTINCT
@@ -507,7 +540,7 @@ async def _save_lots_postgres(
     undelete: bool = False,
 ) -> int:
     records = [_postgres_record(row) for row in rows]
-    return await _copy_merge(engine, records, replace, revive, undelete)
+    return await _copy_merge_retrying(engine, records, replace, revive, undelete)
 
 
 async def save_lot_records(
@@ -523,30 +556,11 @@ async def save_lot_records(
     db_engine = engine or engine_async
     if db_engine.dialect.name != "postgresql":
         raise RuntimeError("COPY lot save requires PostgreSQL")
-    attempt = 0
-    while True:
-        attempt += 1
-        try:
-            saved = await _copy_merge(
-                db_engine, records, replace, undelete=undelete
-            )
-        except (LockNotAvailableError, DeadlockDetectedError) as exc:
-            if attempt == SAVE_ATTEMPTS:
-                raise
-            logger.warning(
-                "Lot save attempt {}/{} hit {}; retrying",
-                attempt,
-                SAVE_ATTEMPTS,
-                type(exc).__name__,
-            )
-            try:
-                await terminate_stale_save_sessions(db_engine)
-            except Exception:
-                logger.exception("Could not inspect sessions locking saved_lots")
-            await asyncio.sleep(SAVE_RETRY_DELAY_SECONDS * attempt)
-            continue
-        records.clear()
-        return saved
+    saved = await _copy_merge_retrying(
+        db_engine, records, replace, undelete=undelete
+    )
+    records.clear()
+    return saved
 
 
 def _sqlite_timestamp_is_newer(statement):

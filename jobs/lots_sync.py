@@ -17,7 +17,6 @@ from jobs.common import has_saved_lots, run_job
 from jobs.locks import SAVED_LOTS_WRITE_LOCK, advisory_lock
 from jobs.saved_lots_upsert import (
     SQLITE_MAX_BIND_PARAMETERS,
-    MAX_CONCURRENT_SAVES,
     create_save_engine,
     feed_revived_keys,
     save_lots,
@@ -26,6 +25,9 @@ from request_schemas.db_save_schemas import DBCurrentDeleteIn, DBCurrentUpdateIn
 
 PAGE_SIZE = 1000
 MAX_IN_FLIGHT_PAGES = 6
+# Three concurrent 1000-row merges ran until the 120s statement timeout.
+# One page commits in about a second, so the sync writes a single page at a time.
+SYNC_SAVE_CONCURRENCY = 1
 # Each deleted lot is its own OR branch. A few hundred of those overflow
 # PostgreSQL's parser stack (max_stack_depth / StatementTooComplexError).
 DELETE_MARK_BATCH = 40
@@ -160,7 +162,7 @@ async def _fetch_all_updated_lots(
         return response.data
 
     in_flight = asyncio.Semaphore(MAX_IN_FLIGHT_PAGES)
-    save_slots = asyncio.Semaphore(MAX_CONCURRENT_SAVES)
+    save_slots = asyncio.Semaphore(SYNC_SAVE_CONCURRENCY)
     progress_lock = asyncio.Lock()
     fetched_count = 0
     saved_count = 0
@@ -225,7 +227,7 @@ async def _sync() -> dict:
         updated_from,
         updated_to,
     )
-    save_engine = create_save_engine()
+    save_engine = create_save_engine(pool_size=SYNC_SAVE_CONCURRENCY)
     try:
         async with httpx.AsyncClient(timeout=60.0) as http_client:
             api = AuctionApiClient()

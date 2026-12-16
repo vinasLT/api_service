@@ -304,6 +304,62 @@ def test_sale_result_columns_survive_feed_upserts():
             assert f'EXCLUDED."{column}"' not in sql
 
 
+def test_sync_saves_one_page_at_a_time():
+    assert lots_sync.SYNC_SAVE_CONCURRENCY == 1
+
+
+def test_statement_timeout_is_retried_then_saved(monkeypatch):
+    from asyncpg.exceptions import QueryCanceledError
+
+    calls = {"n": 0}
+
+    async def flaky(engine, records, replace, revive=False, undelete=False):
+        calls["n"] += 1
+        if calls["n"] < upsert.SAVE_ATTEMPTS:
+            raise QueryCanceledError("canceling statement due to statement timeout")
+        return 7
+
+    async def no_sessions(engine, older_than_seconds=120):
+        return 0
+
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(upsert, "_copy_merge", flaky)
+    monkeypatch.setattr(upsert, "terminate_stale_save_sessions", no_sessions)
+    monkeypatch.setattr(upsert.asyncio, "sleep", no_sleep)
+
+    saved = asyncio.run(upsert._copy_merge_retrying(object(), [("x",)], False))
+
+    assert calls["n"] == upsert.SAVE_ATTEMPTS
+    assert saved == 7
+
+
+def test_statement_timeout_stops_after_the_last_attempt(monkeypatch):
+    from asyncpg.exceptions import QueryCanceledError
+
+    calls = {"n": 0}
+
+    async def always_canceled(engine, records, replace, revive=False, undelete=False):
+        calls["n"] += 1
+        raise QueryCanceledError("canceling statement due to statement timeout")
+
+    async def no_sessions(engine, older_than_seconds=120):
+        return 0
+
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr(upsert, "_copy_merge", always_canceled)
+    monkeypatch.setattr(upsert, "terminate_stale_save_sessions", no_sessions)
+    monkeypatch.setattr(upsert.asyncio, "sleep", no_sleep)
+
+    with pytest.raises(QueryCanceledError):
+        asyncio.run(upsert._copy_merge_retrying(object(), [("x",)], False))
+
+    assert calls["n"] == upsert.SAVE_ATTEMPTS
+
+
 def test_records_from_api_items_keeps_newest_per_lot():
     items = [
         {"lot_id": 7, "site": 1, "vin": "OLD", "updated_at": "2026-10-01T00:00:00"},
