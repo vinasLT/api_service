@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -24,7 +25,8 @@ from jobs.saved_lots_upsert import (
 from request_schemas.db_save_schemas import DBCurrentDeleteIn, DBCurrentUpdateIn
 
 PAGE_SIZE = 1000
-MAX_IN_FLIGHT_PAGES = 6
+# More than four update-feed calls at once draws 502s from the provider nginx.
+MAX_IN_FLIGHT_PAGES = 4
 # Three concurrent 1000-row merges ran until the 120s statement timeout.
 # One page commits in about a second, so the sync writes a single page at a time.
 SYNC_SAVE_CONCURRENCY = 1
@@ -36,6 +38,10 @@ DELETE_MARK_BATCH = 40
 # date_to is exclusive midnight, so the window ends tomorrow and includes today.
 UPDATED_LOT_LOOKBACK_DAYS = 2
 DELETED_LOT_LOOKBACK_DAYS = 3
+# The update feed's nginx returns 502 on some pages while several are in
+# flight. One failed page used to cancel the rest of the run.
+FETCH_ATTEMPTS = 3
+FETCH_RETRY_DELAY_SECONDS = 2
 
 
 def _get_date_range(lookback_days: int, now: datetime | None = None) -> tuple[str, str]:
@@ -45,11 +51,38 @@ def _get_date_range(lookback_days: int, now: datetime | None = None) -> tuple[st
     return date_from, date_to
 
 
+async def _request_feed(api: AuctionApiClient, schema, data, label: str):
+    """Retry a provider feed call. A single 502 or timeout must not end the sync."""
+    attempt = 0
+    while True:
+        attempt += 1
+        started_at = time.perf_counter()
+        try:
+            return await api.request_with_schema(schema, data)
+        except Exception as exc:
+            if attempt == FETCH_ATTEMPTS:
+                detail = " ".join(str(exc).split())
+                raise RuntimeError(
+                    f"{label} failed after {FETCH_ATTEMPTS} attempts: {detail}"
+                ) from exc
+            logger.warning(
+                "{} attempt {}/{} failed after {:.1f}s: {!r}; retrying",
+                label,
+                attempt,
+                FETCH_ATTEMPTS,
+                time.perf_counter() - started_at,
+                exc,
+            )
+            await asyncio.sleep(FETCH_RETRY_DELAY_SECONDS * attempt)
+
+
 async def _fetch_deleted_lots(
     api: AuctionApiClient, date_from: str, date_to: str
 ) -> list[DBDeleteLot]:
     request = DBCurrentDeleteIn(date_from=date_from, date_to=date_to)
-    response = await api.request_with_schema(api.GET_DB_DELETED_LOTS, request)
+    response = await _request_feed(
+        api, api.GET_DB_DELETED_LOTS, request, "Deleted-lot feed"
+    )
     return response.data
 
 
@@ -150,7 +183,9 @@ async def _fetch_all_updated_lots(
             "size": PAGE_SIZE,
         }
     )
-    first_page = await api.request_with_schema(api.GET_DB_UPDATED_LOTS, request)
+    first_page = await _request_feed(
+        api, api.GET_DB_UPDATED_LOTS, request, "Updated-lot page 1"
+    )
     total_pages = first_page.pages
     first_lots = first_page.data
     del first_page
@@ -158,7 +193,12 @@ async def _fetch_all_updated_lots(
 
     async def fetch_page(page: int) -> list[DBUpdateLot]:
         page_request = request.model_copy(update={"page": page})
-        response = await api.request_with_schema(api.GET_DB_UPDATED_LOTS, page_request)
+        response = await _request_feed(
+            api,
+            api.GET_DB_UPDATED_LOTS,
+            page_request,
+            f"Updated-lot page {page}",
+        )
         return response.data
 
     in_flight = asyncio.Semaphore(MAX_IN_FLIGHT_PAGES)
