@@ -279,6 +279,45 @@ def test_grpc_catalog_miss_does_not_call_sale_history(fake_redis, monkeypatch):
     assert rows == []
 
 
+def test_grpc_active_row_does_not_fetch_sale_history(fake_redis, monkeypatch):
+    engine, maker = _session_factory()
+    monkeypatch.setattr("rpc_server.lot_rpc.settings.REDIS_URL", "")
+    monkeypatch.setattr("rpc_server.lot_rpc.AsyncSessionLocal", maker)
+
+    async def seed():
+        async with maker() as session:
+            session.add(
+                SavedLots(
+                    lot_id="21",
+                    site=1,
+                    vin="LIVE",
+                    is_deleted=False,
+                )
+            )
+            await session.commit()
+
+    asyncio.run(seed())
+
+    async def handler(schema, data):
+        return BasicHistoryLot(lot_id=21, site=1, vin="LIVE", sale_status="Not sold")
+
+    api = RecordingApi(handler)
+    rpc = LotRpc()
+    rpc.api = api
+    context = _Context()
+    request = lot_pb2.GetLotRequest(lot_id=21, site="1")
+
+    async def run():
+        return await rpc.GetLot(request, context)
+
+    response = asyncio.run(run())
+    asyncio.run(engine.dispose())
+
+    assert context.code is None
+    assert len(response.lot) == 1
+    assert _endpoints(api) == []
+
+
 def test_grpc_deleted_feed_row_fetches_sale_history_once(fake_redis, monkeypatch):
     engine, maker = _session_factory()
     monkeypatch.setattr("rpc_server.lot_rpc.settings.REDIS_URL", "")

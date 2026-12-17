@@ -32,7 +32,7 @@ async def get_sales_history(
     moderator = is_hidden_moderator(viewer)
     row = await find_saved_lot(db, data.lot_id, data.site)
     if row is not None:
-        row = await ensure_sale_history(db, api, row)
+        row = await ensure_sale_history(db, api, row, include_active=True)
         await reject_hidden_vin(db, row.vin, moderator=moderator)
         return sales_from_row(row)
 

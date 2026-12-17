@@ -340,7 +340,7 @@ class LotRpc(BaseRpcService, lot_pb2_grpc.LotServiceServicer):
         async with AsyncSessionLocal() as db:
             row = await find_saved_lot(db, request.lot_id, request.site or None)
             if row is not None:
-                row = await ensure_sale_history(db, self.api, row)
+                row = await ensure_sale_history(db, self.api, row, include_active=True)
                 lot = saved_lot_to_model(row)
             else:
                 lot = await cached_provider_call(

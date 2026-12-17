@@ -13,7 +13,7 @@ from database.models.saved_lots import SavedLots
 from core.logger import logger
 from jobs.sitemap_generator import lot_public_path
 from request_schemas.hidden_vehicles import HiddenLotOut, HiddenVehicleOut
-from services.cloudflare_cache import purge_lot_urls
+from services.cloudflare_cache import hidden_vin_page_urls, purge_urls
 from services.http_cache import clear_cache_namespaces
 from services.redis_client import get_redis
 from services.saved_lots_read import find_saved_lot, find_saved_lots_by_vin
@@ -280,5 +280,5 @@ async def release_cached_views(db: AsyncSession, vin: str) -> None:
     """Forget public responses and page HTML for every stored lot of this VIN."""
     rows = await find_saved_lots_by_vin(db, vin)
     await clear_cache_namespaces(*PUBLIC_LOT_CACHE_NAMESPACES)
-    await purge_lot_urls(rows)
+    await purge_urls(hidden_vin_page_urls(vin, rows))
     await forget_bid_cache(rows)

@@ -408,6 +408,35 @@ def test_sales_history_and_history_lot_share_one_call(client):
     assert sales.json()[0]["final_bid"] == 50
 
 
+def test_sales_history_loads_attempts_for_an_active_saved_lot(client):
+    test_client, calls, maker = client
+
+    async def seed():
+        async with maker() as session:
+            session.add(
+                SavedLots(
+                    lot_id="9",
+                    site=1,
+                    base_site="copart",
+                    vin="5N1DR2BM3LC598926",
+                    is_deleted=False,
+                )
+            )
+            await session.commit()
+
+    asyncio.run(seed())
+    first = test_client.get("/public/v1/lot/sales-history", params={"lot_id": 9, "site": 1})
+    second = test_client.get("/public/v1/lot/sales-history", params={"lot_id": 9, "site": 1})
+
+    assert first.status_code == 200
+    body = first.json()
+    assert body[0]["final_bid"] == 50
+    assert body[0]["status"] == "Sold"
+    assert body[0]["lot_id"] == 9
+    assert second.json() == body
+    assert calls == ["sale-histories/lot-id"]
+
+
 def test_similar_sales_prices_use_statistic(client):
     test_client, calls, _maker = client
     params = {"site": 1, "make": "Ford", "model": "F150", "year": 2018}

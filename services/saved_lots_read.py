@@ -1,7 +1,7 @@
-"""Read indexed lots from saved_lots, fetching a sold lot's sale history from the provider once."""
+"""Read indexed lots from saved_lots, and load sale history when the page needs it."""
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 from rfc9457 import NotFoundProblem
@@ -17,7 +17,11 @@ from core.time import as_utc
 from database.models.saved_lots import SavedLots
 from request_schemas.lot import LotByIDIn
 from schemas.sale_history import SaleHistoryOut
-from services.provider_cache import cached_provider_call, sale_history_ttl
+from services.provider_cache import (
+    TTL_SALE_HISTORY_UNSOLD,
+    cached_provider_call,
+    sale_history_ttl,
+)
 
 _URL_FIELDS = ("link", "link_img_hd", "link_img_small", "video", "iaai_360")
 # A request-time insert has no feed timestamp. Any later feed row is newer.
@@ -340,13 +344,32 @@ async def _write_catalog_lot(db: AsyncSession, lot: BasicHistoryLot) -> None:
     row.sale_count = lot.sale_count
 
 
+def _sale_history_is_due(row: SavedLots, *, include_active: bool) -> bool:
+    """A deleted lot is fetched once. An active lot is fetched for the sales list.
+
+    A live listing can gain another "Not sold" attempt, so that fetch is repeated
+    after the unsold history TTL. Lot lookup does not pass include_active, so
+    opening a current lot does not call sale-histories.
+    """
+    fetched = as_utc(row.sale_history_fetched_at)
+    if row.is_deleted:
+        return fetched is None
+    if not include_active:
+        return False
+    if fetched is None:
+        return True
+    return datetime.now(timezone.utc) - fetched >= timedelta(seconds=TTL_SALE_HISTORY_UNSOLD)
+
+
 async def ensure_sale_history(
     db: AsyncSession,
     api: AuctionApiClient,
     row: SavedLots,
+    *,
+    include_active: bool = False,
 ) -> SavedLots:
-    """Fetch sale-histories/lot-id once for a sold lot and store it on the row."""
-    if not row.is_deleted or row.sale_history_fetched_at is not None:
+    """Store sale-histories/lot-id on the row when this read needs the list."""
+    if not _sale_history_is_due(row, include_active=include_active):
         return row
 
     request = LotByIDIn(lot_id=int(row.lot_id), site=str(row.site))
